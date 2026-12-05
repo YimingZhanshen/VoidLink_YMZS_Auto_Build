@@ -370,9 +370,20 @@ import ImageIO
     }
 
     @objc func stop() {
-        // All sends and LiStopConnection are serialized through the main queue by Connection.
-        if Thread.isMainThread { finish() }
-        else { DispatchQueue.main.sync { self.finish() } }
+        stop(completion: nil)
+    }
+
+    // Native termination callbacks must never synchronously wait for UIKit.
+    // Connection chains native teardown after this completion so clipboard
+    // producers are stopped before common-c's input queues are destroyed.
+    @objc(stopWithCompletion:)
+    func stop(completion: (() -> Void)?) {
+        let cleanup = { [self] in
+            finish()
+            completion?()
+        }
+        if Thread.isMainThread { cleanup() }
+        else { DispatchQueue.main.async(execute: cleanup) }
     }
 
     private func finish() {
@@ -461,7 +472,9 @@ import ImageIO
     }
 
     private func sendClipboard() {
-        guard textImageSyncEnabled, FoundationClipboardUI.canReadSystemClipboard() else { return }
+        guard textImageSyncEnabled, FoundationClipboardUI.canReadSystemClipboard(beforeContinuing: { [weak self] in
+            self?.sendClipboard()
+        }) else { return }
         do { try ensureActive() } catch { fail(error); return }
         clipboardMonitor?.recordCurrentChange()
         revision &+= 1
@@ -629,6 +642,8 @@ import ImageIO
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : [.item], asCopy: false)
         picker.allowsMultipleSelection = true
         picker.delegate = delegate; picker.modalPresentationStyle = .formSheet
+        // Clear the HUD and pending button highlights before the system picker takes focus.
+        GamepadNavigationIllustrationHud.finishHudDetach()
         presenter.present(picker, animated: true)
         return picker
     }
@@ -1380,8 +1395,8 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         }
     }
 
-    fileprivate static func canReadSystemClipboard() -> Bool {
-        GenericUtils.canReadSystemClipboard(in: streamPresenter)
+    fileprivate static func canReadSystemClipboard(beforeContinuing: @escaping () -> Void) -> Bool {
+        GenericUtils.canReadSystemClipboard(in: streamPresenter, beforeContinuing: beforeContinuing)
     }
 
     @objc static func sendFiles() {

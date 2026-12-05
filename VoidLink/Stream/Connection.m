@@ -1,12 +1,12 @@
 //
-//  Connection.m
-//  Moonlight
+ // Connection.m
+ // Moonlight
 //
-//  Created by Diego Waxemberg on 1/19/14.
-//  Copyright (c) 2015 Moonlight Stream. All rights reserved.
+ // Created by Diego Waxemberg on 1/19/14.
+ // Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
-//  Modified by True砖家 since 2025.9
-//  Copyright © 2025 True砖家 on Bilibili. All rights reserved.
+ // Modified by True砖家 since 2025.9
+ // Copyright © 2025 True砖家 on Bilibili. All rights reserved.
 //
 
 #import "Connection.h"
@@ -39,6 +39,12 @@
     char _rtspSessionUrl[128];
 #if !TARGET_OS_TV
     USBStreamVideoChannel *_directUSBVideoChannel;
+    NSString *_easyTierEndpoint;
+    NSUUID *_etRecoveryActivity;
+    NSString *_diagnosticSessionID;
+    dispatch_source_t _diagnosticTimer;
+    BOOL _diagnosticRunning; // Protected by initLock.
+    FoundationClipboardSession *_clipboardSession;
 #endif
 #if TARGET_OS_TV
     BOOL _audioPlaybackTerminated;
@@ -46,6 +52,21 @@
 }
 
 static NSLock* initLock;
+#if !TARGET_OS_TV
+static FoundationClipboardSession *activeClipboardSession;
+
+#if !TARGET_OS_TV
+static unsigned short ETMapRemotePort(void* context, unsigned short port, int isTcp) {
+    return [[EasyTierNetworkManager shared] mapPortForAddress:(__bridge NSString*)context remotePort:port tcp:isTcp != 0];
+}
+#endif
+
+static void ClClipboardData(const unsigned char *data, int length) {
+    @autoreleasepool {
+        [activeClipboardSession receiveData:[NSData dataWithBytes:data length:(NSUInteger)length]];
+    }
+}
+#endif
 static OpusMSDecoder* opusDecoder;
 static id<ConnectionCallbacks> _callbacks;
 static int lastFrameNumber;
@@ -183,6 +204,14 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
         // Flip stats roughly every second
         if (now - currentVideoStats.startTime >= 1.0f) {
             currentVideoStats.endTime = now;
+// #if !TARGET_OS_TV
+            // if (currentVideoStats.networkDroppedFrames > 0) {
+                // [VLEasyTierStabilityLog recordEvent:@"VIDEO_LOSS_WINDOW" details:[NSString stringWithFormat:
+                    // @"window_s=%.3f total_frames=%d network_dropped_frames=%d network_frame_loss_pct=%.3f",
+                    // now - currentVideoStats.startTime, currentVideoStats.totalFrames, currentVideoStats.networkDroppedFrames,
+                    // currentVideoStats.totalFrames > 0 ? 100.0 * currentVideoStats.networkDroppedFrames / currentVideoStats.totalFrames : 0]];
+            // }
+// #endif
             uint64_t renderedInterpolatedFrameCount = [renderer renderedInterpolatedFrameCount];
             currentVideoStats.interpolatedFrames = (int)(renderedInterpolatedFrameCount - lastRenderedInterpolatedFrameCount);
             lastRenderedInterpolatedFrameCount = renderedInterpolatedFrameCount;
@@ -715,26 +744,45 @@ void ArDecodeAndPlaySample(char* sampleData, int sampleLength)
 
 void ClStageStarting(int stage)
 {
+#if !TARGET_OS_TV
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"STAGE_BEGIN" details:[NSString stringWithFormat:@"stage=%s id=%d", LiGetStageName(stage), stage]] */;
+#endif
     [_callbacks stageStarting:LiGetStageName(stage)];
 }
 
 void ClStageComplete(int stage)
 {
+#if !TARGET_OS_TV
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"STAGE_COMPLETE" details:[NSString stringWithFormat:@"stage=%s id=%d", LiGetStageName(stage), stage]] */;
+#endif
     [_callbacks stageComplete:LiGetStageName(stage)];
 }
 
 void ClStageFailed(int stage, int errorCode)
 {
+#if !TARGET_OS_TV
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"STAGE_FAILED" details:[NSString stringWithFormat:@"stage=%s error=%d ports=%u", LiGetStageName(stage), errorCode, LiGetPortFlagsFromStage(stage)]] */;
+#endif
     [_callbacks stageFailed:LiGetStageName(stage) withError:errorCode portTestFlags:LiGetPortFlagsFromStage(stage)];
 }
 
 void ClConnectionStarted(void)
 {
+#if !TARGET_OS_TV
+    [activeClipboardSession start];
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"CONNECTED" details:@"source=moonlight"] */;
+
+#endif
     [_callbacks connectionStarted];
 }
 
 void ClConnectionTerminated(int errorCode)
 {
+#if !TARGET_OS_TV
+    [activeClipboardSession stop];
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"TERMINATED" details:[NSString stringWithFormat:@"error=%d auto_resume=false", errorCode]] */;
+
+#endif
     [_callbacks connectionTerminated: errorCode];
 }
 
@@ -742,6 +790,16 @@ void ClLogMessage(const char* format, ...)
 {
     va_list va;
     va_start(va, format);
+// #if !TARGET_OS_TV
+    // if (strstr(format, "first video packet") || strstr(format, "first audio packet") ||
+        // strstr(format, "Terminating connection") || strstr(format, "No video traffic")) {
+        // va_list copy;
+        // va_copy(copy, va);
+        // NSString *message = [[NSString alloc] initWithFormat:[NSString stringWithUTF8String:format] arguments:copy];
+        // va_end(copy);
+        // [VLEasyTierStabilityLog recordEvent:@"TRANSPORT_MESSAGE" details:message];
+    // }
+// #endif
     vfprintf(stderr, format, va);
     va_end(va);
 }
@@ -753,6 +811,9 @@ void ClRumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsi
 
 void ClConnectionStatusUpdate(int status)
 {
+#if !TARGET_OS_TV
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"QUALITY_CHANGE" details:[NSString stringWithFormat:@"status=%d quality=%@ source=moonlight_frame_loss_signal", status, status == CONN_STATUS_POOR ? @"poor" : @"okay"]] */;
+#endif
     [_callbacks connectionStatusUpdate:status];
 }
 
@@ -831,6 +892,13 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
 
 -(void) terminate
 {
+#if !TARGET_OS_TV
+    if (_diagnosticTimer) { dispatch_source_cancel(_diagnosticTimer); _diagnosticTimer = nil; }
+    /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"CLEANUP_BEGIN" details:@"waiting_for=LiStopConnection"] */;
+#endif
+#if !TARGET_OS_TV
+    [_clipboardSession stop];
+#endif
 #if TARGET_OS_TV
     _audioPlaybackTerminated = YES;
 #endif
@@ -858,10 +926,17 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     // blocking on the caller's thread waiting to acquire initLock.
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         [initLock lock];
+#if !TARGET_OS_TV
+        self->_diagnosticRunning = NO;
+#endif
         LiStopConnection();
 #if !TARGET_OS_TV
         // The read callback borrows its Swift context until common-c joins the receive thread.
         [self->_directUSBVideoChannel close];
+        [[EasyTierNetworkManager shared] endCriticalActivity:self->_etRecoveryActivity];
+        self->_etRecoveryActivity = nil;
+        /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"CLEANUP_COMPLETE" details:@"source=LiStopConnection"] */;
+        /* Diagnostics disabled: [VLEasyTierStabilityLog endSession:self->_diagnosticSessionID reason:@"connection_cleanup_complete"] */;
 #endif
         [initLock unlock];
     });
@@ -923,6 +998,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     self = [super init];
 #if !TARGET_OS_TV
     _directUSBVideoChannel = config.directUSBVideoChannel;
+    // _diagnosticSessionID = [config.diagnosticSessionID copy];
+    _etRecoveryActivity = [[EasyTierNetworkManager shared] beginCriticalActivity:@"stream_connection"];
+    _clipboardSession = [[FoundationClipboardSession alloc] initWithConfig:config];
 #endif
 
     // Use a lock to ensure that only one thread is initializing
@@ -986,6 +1064,17 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     // need to check for that here.
     _streamConfig.encryptionFlags = ENCFLG_ALL;
     
+#if !TARGET_OS_TV
+    if (config.easyTierEndpoint.length) {
+        _easyTierEndpoint = [config.easyTierEndpoint copy];
+        _streamConfig.mapRemotePort = ETMapRemotePort;
+        _streamConfig.portMappingContext = (__bridge void*)_easyTierEndpoint;
+        _streamConfig.streamingRemotely = STREAM_CFG_REMOTE;
+        _streamConfig.packetSize = 1024;
+        /* Diagnostics disabled: [VLEasyTierStabilityLog recordEvent:@"TRANSPORT" details:[NSString stringWithFormat:@"uuid=%@ endpoint=%@ packet_size=%d bitrate_kbps=%d", config.hostUUID, _easyTierEndpoint, _streamConfig.packetSize, _streamConfig.bitrate]] */;
+    }
+    else
+#endif
     if (config.usesUSBStreamTunnel) {
         _streamConfig.streamingRemotely = STREAM_CFG_LOCAL;
         _streamConfig.packetSize = 1392;
@@ -1035,6 +1124,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     _clCallbacks.stageComplete = ClStageComplete;
     _clCallbacks.stageFailed = ClStageFailed;
     _clCallbacks.connectionStarted = ClConnectionStarted;
+#if !TARGET_OS_TV
+    _clCallbacks.clipboardData = ClClipboardData;
+#endif
     _clCallbacks.connectionTerminated = ClConnectionTerminated;
 #ifdef DEBUG
     _clCallbacks.logMessage = ClLogMessage;
@@ -1063,6 +1155,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     }
 #endif
     
+#if !TARGET_OS_TV
+    // [self startDiagnosticSampling];
+#endif
     return self;
 }
 
@@ -1070,25 +1165,42 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
 {
     [initLock lock];
 #if !TARGET_OS_TV
+    activeClipboardSession = _clipboardSession;
     if (_directUSBVideoChannel) {
         LI_VIDEO_TRANSPORT transport = [_directUSBVideoChannel videoTransport];
-        if (self.cancelled ||
-            LiStartConnectionWithVideoTransport(&_serverInfo, &_streamConfig, &_clCallbacks, &_drCallbacks,
-                                               &_arCallbacks, NULL, 0, NULL, 0, &transport) != 0) {
+        int result = self.cancelled ? -1 : LiStartConnectionWithVideoTransport(&_serverInfo, &_streamConfig, &_clCallbacks, &_drCallbacks,
+                                               &_arCallbacks, NULL, 0, NULL, 0, &transport);
+        _diagnosticRunning = result == 0;
+        if (result != 0) {
             [_directUSBVideoChannel close];
         }
         [initLock unlock];
         return;
     }
 #endif
-    LiStartConnection(&_serverInfo,
+    int result = LiStartConnection(&_serverInfo,
                       &_streamConfig,
                       &_clCallbacks,
                       &_drCallbacks,
                       &_arCallbacks,
                       NULL, 0,
                       NULL, 0);
+#if !TARGET_OS_TV
+    _diagnosticRunning = result == 0;
+#else
+    (void)result;
+#endif
     [initLock unlock];
+}
+
+#include "../../Integrations/EasyTier/Diagnostics/StreamDiagnostics.inc"
+
+- (void)dealloc {
+#if !TARGET_OS_TV
+    if (_diagnosticTimer) dispatch_source_cancel(_diagnosticTimer);
+    /* Diagnostics disabled: [VLEasyTierStabilityLog endSession:_diagnosticSessionID reason:@"connection_released"] */;
+    [[EasyTierNetworkManager shared] endCriticalActivity:_etRecoveryActivity];
+#endif
 }
 
 @end

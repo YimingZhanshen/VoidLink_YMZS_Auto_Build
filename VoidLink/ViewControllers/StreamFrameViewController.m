@@ -862,7 +862,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
                                                  name:@"SettingsOverlayButtonPressedNotification"
                                                object:nil];
 
-    if(ControllerUtil.primaryGCController && _settings.framePacingMode.intValue != FramePacingModeInterpolation){
+    if(ControllerUtil.primaryGCController
+       && _settings.framePacingMode.intValue != FramePacingModeInterpolation
+       && _settings.enableControllerNavigation){
         NSString* radialMenuButton = [ControllerUtil stringFor:_settings.streamingRadialMenuButton.intValue];
         [self updateTransientHUDText:[LocalizationHelper localizedStringForKey:@"Long press [%@] to activate controller menu", radialMenuButton]];
         __weak StreamFrameViewController *weakSelf = self;
@@ -1891,6 +1893,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         // [self->_streamView showOnScreenControls];
         
         [self->_controllerSupport connectionEstablished];
+#if !TARGET_OS_TV
+        [FoundationClipboardUI attachToStreamViewController:self];
+#endif
         
         if (self->_settings.statsOverlayEnabled) {
             self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
@@ -1920,7 +1925,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     Log(LOG_I, @"Connection terminated: %d", errorCode);
     
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
-    unsigned int portTestResults = self.streamConfig.usesUSBStreamTunnel ? ML_TEST_RESULT_INCONCLUSIVE
+    unsigned int portTestResults = (self.streamConfig.usesUSBStreamTunnel || self.streamConfig.easyTierEndpoint.length) ? ML_TEST_RESULT_INCONCLUSIVE
         : LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
     
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2110,7 +2115,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
     Log(LOG_I, @"Stage %s failed: %d", stageName, errorCode);
     
-    unsigned int portTestResults = self.streamConfig.usesUSBStreamTunnel ? ML_TEST_RESULT_INCONCLUSIVE
+    unsigned int portTestResults = (self.streamConfig.usesUSBStreamTunnel || self.streamConfig.easyTierEndpoint.length) ? ML_TEST_RESULT_INCONCLUSIVE
         : LiTestClientConnectivity(CONN_TEST_SERVER, 443, portTestFlags);
 
     dispatch_async(dispatch_get_main_queue(), ^{

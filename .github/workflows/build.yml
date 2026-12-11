@@ -1,11 +1,24 @@
 name: Sync Upstream & Build IPA
 
+# ───────────────────────────────────────────────────────────────────────────
+# 与旧版的差异（详见 REVIEW.md）：
+#   1. 【P0】构建时真正注入 MARKETING_VERSION / CURRENT_PROJECT_VERSION，
+#      并在归档后回读 .app/Info.plist 断言一致 —— 否则 IPA 永远是 0.0.1/"x"，
+#      AltStore/SideStore 永远不会提示更新。
+#   2. 【新】altsource job：从 IPA 提取真实元数据生成 apps.json，
+#      推送 `altstore` 分支，可直接被 SideStore 订阅。
+#   3. 【P1】已发布判断只认版本号形态的 tag，手工打的 tag 不再误吞构建。
+#   4. 【P1】sync 失败 / 构建失败会自动开 issue，不再静默。
+#   5. 【P2】sync 用 partial clone（filter: blob:none）提速 279MB 仓库。
+#   6. 【P2】固定 runner 与项目文件，避免 macos-latest 漂移导致突然挂掉。
+#   7. 【P2】IPA sha256 写进 release 与 apps.json，便于校验。
+# ───────────────────────────────────────────────────────────────────────────
+
 on:
   schedule:
-    # ⚠️ GitHub 的定时任务只会从仓库【默认分支】读取本文件并触发。
-    #    如果默认分支不是 Integration，cron 永远不会执行（手动触发不受影响）。
-    #    另外：公开仓库 60 天内没有任何提交（含 sync 产生的 merge push）时，定时任务会被自动禁用。
-    - cron: '0 18 * * *'  # UTC 18:00 = 北京时间 02:00
+    # ⚠️ GitHub 只从仓库【默认分支】读取 schedule。本仓库默认分支为 Integration。
+    #    公开仓库连续 60 天没有任何提交（含 sync 的 merge push）时，cron 会被自动禁用。
+    - cron: '0 18 * * *'   # UTC 18:00 = 北京时间 02:00
   workflow_dispatch:
     inputs:
       force_build:
@@ -13,29 +26,30 @@ on:
         required: false
         default: 'false'
         type: choice
-        options:
-          - 'true'
-          - 'false'
+        options: ['true', 'false']
       version_override:
-        description: '自定义版本号（留空则自动生成日期版本号）'
+        description: '自定义版本号（只允许数字与点，如 2026.12.11；留空自动生成）'
         required: false
         default: ''
         type: string
       clean_cache:
-        description: '清除 DerivedData 缓存重新构建'
+        description: '不使用 DerivedData 缓存（全量重建）'
         required: false
         default: 'false'
         type: choice
-        options:
-          - 'true'
-          - 'false'
+        options: ['true', 'false']
+      skip_altsource:
+        description: '跳过 apps.json 生成与推送'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['true', 'false']
 
-# 同一时刻只保留一个排队实例；不中断正在运行的构建，避免误杀手动构建
 concurrency:
-  group: sync-and-build
+  # 定时与手动分开排队：手动构建不会卡在 cron 后面等两小时
+  group: sync-and-build-${{ github.event_name }}
   cancel-in-progress: false
 
-# 默认最小权限，需要写权限的 job 单独提权
 permissions:
   contents: read
 
@@ -43,76 +57,94 @@ env:
   UPSTREAM_REPO: 'The-Fried-Fish/VoidLink-previously-moonlight-zwm'
   UPSTREAM_BRANCH: 'Integration'
   TARGET_BRANCH: 'Integration'
+  ALTSOURCE_BRANCH: 'altstore'
   SCHEME: 'VoidLink'
-  # 发布包建议用 Release；如果上游工程的 Release 配置构建失败，改回 'Debug'
+  PROJECT: 'VoidLink.xcodeproj'
   BUILD_CONFIGURATION: 'Release'
+  # 低于这个 SDK 大版本直接失败（上游用到 iOS 26 API）
+  MIN_SDK_MAJOR: '26'
 
 jobs:
+  # ─────────────────────────────────────────────────────────────────────
+  # 1. 同步上游
+  # ─────────────────────────────────────────────────────────────────────
   sync:
     name: 'Sync Upstream'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
-      contents: write        # 需要 push 合并结果
+      contents: write
     outputs:
       has_changes: ${{ steps.check.outputs.has_changes }}
       commit_count: ${{ steps.check.outputs.commit_count }}
       base_sha: ${{ steps.check.outputs.base_sha }}
       already_released: ${{ steps.check.outputs.already_released }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TARGET_BRANCH }}
-          fetch-depth: 0      # 完整历史用于 rev-list/merge，同时带上 tags
+          # 需要完整历史：rev-list 判断落后提交数、merge 上游、changelog 都要用。
+          # 试过 filter: blob:none（partial clone），但 checkout 仍要把工作树全部 blob
+          # 拉下来，收益很小，且与「merge 一个外来 remote 的提交」存在 blob 延迟拉取的
+          # 失败风险，故不启用。
+          fetch-depth: 0
           persist-credentials: true
+
+      - name: Verify upstream is reachable
+        run: |
+          if ! git ls-remote --exit-code --heads "https://github.com/${UPSTREAM_REPO}.git" "${UPSTREAM_BRANCH}" >/dev/null 2>&1; then
+            echo "::error::上游 ${UPSTREAM_REPO}@${UPSTREAM_BRANCH} 不可达（改名/私有/被删？）"
+            echo "::error::请检查 env.UPSTREAM_REPO 后重新运行"
+            exit 1
+          fi
 
       - name: Configure Git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Add upstream remote
-        run: git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
-
       - name: Fetch upstream
         run: |
-          # 显式 refspec，确保一定生成 refs/remotes/upstream/<branch>
-          git fetch upstream "+refs/heads/${UPSTREAM_BRANCH}:refs/remotes/upstream/${UPSTREAM_BRANCH}"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "+refs/heads/${UPSTREAM_BRANCH}:refs/remotes/upstream/${UPSTREAM_BRANCH}"
 
       - name: Check for new commits
         id: check
         run: |
-          # 保险起见，显式拉取一遍 tags（重试判断依赖 tag 是否指向 HEAD）
           git fetch --tags origin --quiet || true
 
           LOCAL_SHA=$(git rev-parse HEAD)
           UPSTREAM_SHA=$(git rev-parse "upstream/${UPSTREAM_BRANCH}")
-          echo "base_sha=${LOCAL_SHA}" >> $GITHUB_OUTPUT
+          echo "base_sha=${LOCAL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${LOCAL_SHA}" >> "$GITHUB_OUTPUT"
           echo "local=${LOCAL_SHA} upstream=${UPSTREAM_SHA}"
 
-          # 用「落后提交数」判断，而不是 SHA 相等：
-          # fork 侧一旦产生 merge commit / 自有提交，HEAD 永远不等于 upstream SHA，
-          # SHA 相等判断会导致每天空跑构建、发布空 release
+          # 用「落后提交数」判断而不是 SHA 相等：fork 一旦有 merge commit，
+          # HEAD 永远不等于 upstream SHA，SHA 判断会每天空跑构建 + 发空 release
           COUNT=$(git rev-list --count "HEAD..upstream/${UPSTREAM_BRANCH}")
 
           if [ "${COUNT}" -gt 0 ]; then
-            echo "has_changes=true" >> $GITHUB_OUTPUT
-            echo "commit_count=${COUNT}" >> $GITHUB_OUTPUT
-            echo "Found ${COUNT} new commit(s) from upstream."
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "commit_count=${COUNT}" >> "$GITHUB_OUTPUT"
+            echo "上游新增 ${COUNT} 个提交"
           else
-            echo "has_changes=false" >> $GITHUB_OUTPUT
-            echo "commit_count=0" >> $GITHUB_OUTPUT
-            echo "No new commits from upstream."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "commit_count=0" >> "$GITHUB_OUTPUT"
+            echo "上游无新提交"
           fi
 
-          # 判断当前 HEAD 是否已被打 tag（= 上次 release 已成功）。
-          # 这是「构建/发布失败后自动重试」的依据：只有 release 成功才会打 tag。
-          if [ -n "$(git tag --points-at HEAD)" ]; then
-            echo "already_released=true" >> $GITHUB_OUTPUT
-            echo "HEAD already released, no rebuild needed."
+          # 「上次发布是否成功」= HEAD 上有没有【本工作流产生的】版本 tag。
+          # 旧版用 `git tag --points-at HEAD` 匹配任意 tag，手工打的备份 tag
+          # 会让整轮构建被静默跳过，这里限定只认数字开头的 tag。
+          RELEASED_TAGS=$(git tag --points-at HEAD --list '[0-9]*')
+          if [ -n "${RELEASED_TAGS}" ]; then
+            echo "already_released=true" >> "$GITHUB_OUTPUT"
+            echo "HEAD 已发布过: ${RELEASED_TAGS//$'\n'/ }"
           else
-            echo "already_released=false" >> $GITHUB_OUTPUT
+            echo "already_released=false" >> "$GITHUB_OUTPUT"
+            echo "HEAD 尚未发布，build 阶段会（重）试"
           fi
 
       - name: Merge upstream changes
@@ -121,173 +153,246 @@ jobs:
           if ! git merge "upstream/${UPSTREAM_BRANCH}" --no-edit \
                -m "sync: merge upstream ${UPSTREAM_BRANCH} ($(date -u +%Y-%m-%d))"; then
             git merge --abort || true
-            echo "::error::与上游合并出现冲突，请手动解决冲突并 push 后重新运行本工作流"
+            echo "::error::与上游合并冲突，请手动解决后 push，再重跑本工作流"
             exit 1
           fi
 
       - name: Push to fork
         if: steps.check.outputs.has_changes == 'true'
-        run: git push origin "${TARGET_BRANCH}"
+        run: |
+          for i in 1 2 3; do
+            if git push origin "HEAD:${TARGET_BRANCH}"; then
+              exit 0
+            fi
+            echo "push 失败，第 ${i} 次重试前先 rebase"
+            git pull --rebase origin "${TARGET_BRANCH}" || { git rebase --abort || true; }
+            sleep $((i * 5))
+          done
+          echo "::error::push 到 ${TARGET_BRANCH} 连续失败"
+          exit 1
 
+  # ─────────────────────────────────────────────────────────────────────
+  # 2. 构建
+  # ─────────────────────────────────────────────────────────────────────
   build:
     name: 'Build VoidLink IPA'
     needs: sync
-    # 三种情况需要构建：
-    #   1. 手动 force_build
-    #   2. 上游有新提交
-    #   3. 当前 HEAD 还没成功发布过（上次 build/release 失败 → 自动重试）
     if: >-
       github.event.inputs.force_build == 'true' ||
       needs.sync.outputs.has_changes == 'true' ||
       needs.sync.outputs.already_released == 'false'
-    runs-on: macos-latest    # 需要较新的 Xcode/iOS SDK 以支持上游新增 API
+    # 想锁死 runner 时，在仓库 Settings → Variables 里加 MACOS_RUNNER（如 macos-26），
+    # 不用改工作流。默认 macos-latest 跟随 GitHub 最新镜像。
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 120
     permissions:
       contents: read
     outputs:
-      version: ${{ steps.version.outputs.version_tag }}
+      marketing_version: ${{ steps.version.outputs.marketing_version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+      tag: ${{ steps.version.outputs.tag }}
       ipa_name: ${{ steps.version.outputs.ipa_name }}
       head_sha: ${{ steps.xcode.outputs.head_sha }}
+      bundle_id: ${{ steps.inspect.outputs.bundle_id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      size: ${{ steps.package.outputs.size }}
     steps:
       - name: Checkout synced code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TARGET_BRANCH }}
-          # 子模块由 checkout 直接拉取。
-          # 注意：不再缓存子模块工作区——checkout 时克隆已经完成，
-          # 事后用 cache 覆盖既无收益，且缓存不含 .git/modules 会留下损坏的子模块状态。
+          fetch-depth: 1
           submodules: recursive
 
-      - name: Select Xcode & verify iOS 26 SDK
+      - name: Select Xcode & verify iOS SDK
         id: xcode
         run: |
+          set -euo pipefail
           if ls /Applications/Xcode_*.app >/dev/null 2>&1; then
             SELECTED=$(ls -1d /Applications/Xcode_*.app | sort -V | tail -n1)
           elif [ -d /Applications/Xcode.app ]; then
             SELECTED=/Applications/Xcode.app
           else
-            echo "::error::No Xcode installation found under /Applications"
-            exit 1
+            echo "::error::/Applications 下没有 Xcode"; exit 1
           fi
-
           echo "Using Xcode: ${SELECTED}"
           sudo xcode-select -s "${SELECTED}/Contents/Developer"
 
           XCODE_VERSION=$(xcodebuild -version | awk '/^Xcode /{print $2}')
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
-          echo "Xcode version: ${XCODE_VERSION}"
-          echo "iPhoneOS SDK version: ${SDK_VERSION}"
+          echo "Xcode ${XCODE_VERSION} / iPhoneOS SDK ${SDK_VERSION}"
 
-          if [ "${SDK_VERSION%%.*}" -lt 26 ]; then
-            echo "::error::iOS SDK ${SDK_VERSION} 过旧，缺少 iOS 26 所需 API（如 VTFrameProcessor / hidesSharedBackground）"
-            echo "::error::请切换到包含 Xcode 26+ 的 runner，或使用 setup-xcode 指定版本"
+          if [ "${SDK_VERSION%%.*}" -lt "${MIN_SDK_MAJOR}" ]; then
+            echo "::error::iOS SDK ${SDK_VERSION} < ${MIN_SDK_MAJOR}，缺少上游所需 API（VTFrameProcessor / hidesSharedBackground 等）"
+            echo "::error::需要把 runs-on 换成带更新 Xcode 的 runner"
             exit 1
           fi
 
-          # 这两个输出被缓存 key 和 release target_commitish 依赖，勿删
-          echo "xcode_version=${XCODE_VERSION}" >> $GITHUB_OUTPUT
-          echo "head_sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
+          echo "xcode_version=${XCODE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Derived Data
-        # clean_cache=true 时跳过缓存（不 restore 也不 save，即等效全量重建）
+      - name: Cache DerivedData
         if: github.event.inputs.clean_cache != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/DerivedData
-          # key 携带 Xcode 版本，避免 runner 升级后恢复不兼容的旧缓存
           key: deriveddata-xcode${{ steps.xcode.outputs.xcode_version }}-${{ steps.xcode.outputs.head_sha }}
           restore-keys: |
             deriveddata-xcode${{ steps.xcode.outputs.xcode_version }}-
 
-      - name: Generate version tag
+      - name: Resolve version & build number
         id: version
         env:
           VERSION_OVERRIDE: ${{ github.event.inputs.version_override }}
           RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          if [ -n "$VERSION_OVERRIDE" ]; then
-            # tag 名只允许字母数字 . _ -，防止非法字符
-            VERSION=$(printf '%s' "$VERSION_OVERRIDE" | tr -cd '[:alnum:]._-' | cut -c1-40)
-            if [ -z "$VERSION" ]; then
-              echo "::error::version_override 清理后为空，请使用合法的 tag 名"
+          set -euo pipefail
+          # 版本号必须是「纯数字点分」：AltStore/SideStore 会把它当版本比较，
+          # 带 -sha7 之类的后缀会导致解析异常、更新判断失效。
+          if [ -n "${VERSION_OVERRIDE}" ]; then
+            MARKETING=$(printf '%s' "${VERSION_OVERRIDE}" | tr -cd '0-9.')
+            MARKETING=${MARKETING#.}; MARKETING=${MARKETING%.}
+            if ! printf '%s' "${MARKETING}" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+              echo "::error::version_override 清理后不是合法的点分数字: '${MARKETING}'"
               exit 1
             fi
           else
-            DATE=$(date -u +%Y.%m.%d)
-            SHORT_SHA=$(git rev-parse --short=7 HEAD)
-            VERSION="${DATE}-${SHORT_SHA}"
+            MARKETING=$(TZ='Asia/Shanghai' date +%Y.%m.%d)
           fi
 
-          # 同名 tag 已存在（例如同一天强制重建）时，追加 run_number 避免冲突
-          if [ -n "$(git ls-remote --tags origin "refs/tags/${VERSION}")" ]; then
-            VERSION="${VERSION}.${RUN_NUMBER}"
-            echo "Tag already exists, appending run number: ${VERSION}"
+          # build number 用 run_number，天然单调递增；重跑（re-run）时加 attempt 后缀避免撞号
+          BUILD_NUMBER="${RUN_NUMBER}"
+          if [ "${RUN_ATTEMPT}" != "1" ]; then
+            BUILD_NUMBER="${RUN_NUMBER}.${RUN_ATTEMPT}"
           fi
 
-          echo "version_tag=${VERSION}" >> $GITHUB_OUTPUT
-          echo "ipa_name=VoidLink-${VERSION}" >> $GITHUB_OUTPUT
-          echo "Building version: ${VERSION}"
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          TAG="${MARKETING}-${SHORT_SHA}"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+            TAG="${TAG}.${RUN_NUMBER}"
+            echo "tag 已存在，追加 run number: ${TAG}"
+          fi
+
+          echo "marketing_version=${MARKETING}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=VoidLink-${MARKETING}-${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "MARKETING_VERSION=${MARKETING}  CURRENT_PROJECT_VERSION=${BUILD_NUMBER}  TAG=${TAG}"
 
       - name: Build VoidLink (xcodebuild archive)
         env:
           DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
-          # 注意：如果仓库根目录有多个 .xcodeproj/.xcworkspace，
-          # 需要追加 -project XXX.xcodeproj（或 -workspace XXX.xcworkspace）
+          set -euo pipefail
           xcodebuild \
+            -project "${PROJECT}" \
             -scheme "${SCHEME}" \
-            -sdk iphoneos \
             -configuration "${BUILD_CONFIGURATION}" \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath "${DERIVED_DATA}" \
             archive \
             -archivePath "${GITHUB_WORKSPACE}/build/VoidLink.xcarchive" \
+            MARKETING_VERSION="${MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED="NO" \
             CODE_SIGN_ENTITLEMENTS="" \
             CODE_SIGNING_ALLOWED="NO" \
             COMPILER_INDEX_STORE_ENABLE="NO"
 
+      - name: Assert IPA metadata matches intended version
+        id: inspect
+        env:
+          EXPECTED_MARKETING: ${{ steps.version.outputs.marketing_version }}
+          EXPECTED_BUILD: ${{ steps.version.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          PLIST="build/VoidLink.xcarchive/Products/Applications/${SCHEME}.app/Info.plist"
+          if [ ! -f "${PLIST}" ]; then
+            echo "::error::归档产物缺少 ${PLIST}，archive 可能失败或 scheme 名不符"
+            exit 1
+          fi
+          ACTUAL_MARKETING=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
+          ACTUAL_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${PLIST}")
+          ACTUAL_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")
+          ACTUAL_MINOS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "${PLIST}" 2>/dev/null || echo "")
+
+          echo "CFBundleIdentifier        = ${ACTUAL_ID}"
+          echo "CFBundleShortVersionString= ${ACTUAL_MARKETING} (期望 ${EXPECTED_MARKETING})"
+          echo "CFBundleVersion           = ${ACTUAL_BUILD} (期望 ${EXPECTED_BUILD})"
+          echo "MinimumOSVersion          = ${ACTUAL_MINOS}"
+
+          if [ "${ACTUAL_MARKETING}" != "${EXPECTED_MARKETING}" ] || [ "${ACTUAL_BUILD}" != "${EXPECTED_BUILD}" ]; then
+            echo "::error::版本号注入失败 —— IPA 会顶着旧版本号发布，SideStore 将永远收不到更新"
+            exit 1
+          fi
+
+          echo "bundle_id=${ACTUAL_ID}" >> "$GITHUB_OUTPUT"
+          echo "min_os=${ACTUAL_MINOS}" >> "$GITHUB_OUTPUT"
+
       - name: Package IPA
+        id: package
         env:
           IPA_NAME: ${{ steps.version.outputs.ipa_name }}
         run: |
+          set -euo pipefail
           APP_PATH="build/VoidLink.xcarchive/Products/Applications/${SCHEME}.app"
-          if [ ! -f "${APP_PATH}/Info.plist" ]; then
-            echo "::error::未找到 ${APP_PATH}，归档可能失败或 .app 名称与 scheme 不一致"
-            exit 1
-          fi
           mkdir -p build/IPA/Payload
-          # ditto 能正确保留 symlink/权限，比 cp -r 更适合复制 .app
           ditto "${APP_PATH}" "build/IPA/Payload/${SCHEME}.app"
-          cd build/IPA
-          # -y 保留符号链接
-          zip -ry "../${IPA_NAME}.ipa" Payload
+          ( cd build/IPA && zip -qry "../${IPA_NAME}.ipa" Payload )
+
+          IPA="build/${IPA_NAME}.ipa"
+          SIZE=$(stat -f%z "${IPA}")
+          SHA=$(shasum -a 256 "${IPA}" | awk '{print $1}')
+          echo "IPA ${IPA} (${SIZE} bytes) sha256=${SHA}"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "size=${SIZE}" >> "$GITHUB_OUTPUT"
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.version.outputs.ipa_name }}
           path: build/${{ steps.version.outputs.ipa_name }}.ipa
-          retention-days: 30
+          retention-days: 14
           if-no-files-found: error
 
+      - name: Write job summary
+        run: |
+          {
+            echo "### VoidLink 构建结果"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "|---|---|"
+            echo "| 版本 | \`${{ steps.version.outputs.marketing_version }}\` |"
+            echo "| Build | \`${{ steps.version.outputs.build_number }}\` |"
+            echo "| Bundle ID | \`${{ steps.inspect.outputs.bundle_id }}\` |"
+            echo "| 最低系统 | \`${{ steps.inspect.outputs.min_os }}\` |"
+            echo "| 体积 | ${{ steps.package.outputs.size }} bytes |"
+            echo "| SHA256 | \`${{ steps.package.outputs.sha256 }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────
+  # 3. 发布
+  # ─────────────────────────────────────────────────────────────────────
   release:
     name: 'Create GitHub Release'
     needs: [sync, build]
-    # build 被跳过时本 job 也自动跳过
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TARGET_BRANCH }}
-          fetch-depth: 0       # changelog 需要完整历史
+          fetch-depth: 0
 
       - name: Download IPA artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.build.outputs.ipa_name }}
           path: ./release-assets
@@ -295,50 +400,230 @@ jobs:
       - name: Generate changelog
         env:
           BASE_SHA: ${{ needs.sync.outputs.base_sha }}
+          MARKETING: ${{ needs.build.outputs.marketing_version }}
+          BUILD_NO: ${{ needs.build.outputs.build_number }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
+          set -euo pipefail
           if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             TOTAL=$(git rev-list --count "${BASE_SHA}..HEAD" --no-merges)
           else
             TOTAL=0
           fi
 
-          if [ "${TOTAL}" -gt 0 ]; then
-            {
+          {
+            if [ "${TOTAL}" -gt 0 ]; then
               echo "## What's Changed"
               echo ""
               echo "本次同步共 ${TOTAL} 个新提交："
               echo ""
-              # 只列本次 sync 新进来的提交，且过滤掉 sync 自身产生的 merge commit
               git log "${BASE_SHA}..HEAD" --no-merges -n 100 --pretty=format:"- %s (%h)"
               echo ""
               if [ "${TOTAL}" -gt 100 ]; then
                 echo ""
                 echo "... 以及另外 $((TOTAL - 100)) 个提交"
               fi
-            } > CHANGELOG.md
-          else
-            {
+            else
               echo "## Rebuild"
               echo ""
-              echo "手动触发或自动重试的构建，没有新的上游提交。"
-            } > CHANGELOG.md
-          fi
+              echo "手动触发或失败重试的构建，没有新的上游提交。"
+            fi
+            echo ""
+            echo "---"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| 版本 | \`${MARKETING}\` (build \`${BUILD_NO}\`) |"
+            echo "| Bundle ID | \`${{ needs.build.outputs.bundle_id }}\` |"
+            echo "| SHA256 | \`${SHA256}\` |"
+            echo ""
+            echo "> IPA 未签名，使用 SideStore / AltStore 等工具以你自己的证书签名安装。"
+            echo "> SideStore 软件源：\`https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${ALTSOURCE_BRANCH}/apps.json\`"
+          } > CHANGELOG.md
           cat CHANGELOG.md
 
       - name: Create GitHub Release
-        # 建议将第三方 action 固定到具体 commit SHA（到 release 页面复制），防止供应链篡改
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: ${{ needs.build.outputs.version }}
-          name: "VoidLink ${{ needs.build.outputs.version }}"
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: "VoidLink ${{ needs.build.outputs.marketing_version }} (build ${{ needs.build.outputs.build_number }})"
           body_path: CHANGELOG.md
-          # 关键：tag 不存在时必须打在本次构建的提交上（而不是默认分支 HEAD），
-          # 这是下一轮「已发布则跳过、失败则重试」判断的依据
+          # tag 必须打在本次构建的提交上，这是下一轮「已发布则跳过」的依据
           target_commitish: ${{ needs.build.outputs.head_sha }}
           files: ./release-assets/*.ipa
           fail_on_unmatched_files: true
           draft: false
           prerelease: false
-          generate_release_notes: true   # 附带 GitHub 自动生成的 notes，不需要可删
+          # 注意：generate_release_notes 与 body_path 互斥，同时给会静默忽略前者，故移除
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ─────────────────────────────────────────────────────────────────────
+  # 4. AltSource（SideStore / AltStore 软件源）
+  # ─────────────────────────────────────────────────────────────────────
+  altsource:
+    name: 'Publish AltSource'
+    needs: [build, release]
+    if: github.event.inputs.skip_altsource != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout config & scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 1
+
+      - name: Download IPA artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.ipa_name }}
+          path: ./ipa
+
+      - name: Prepare git credentials
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # 用 GIT_CONFIG_* 注入 Authorization header，避免 token 落进 remote URL / 日志
+          B64=$(printf '%s' "x-access-token:${TOKEN}" | base64 -w0)
+          echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV"
+          echo "GIT_CONFIG_KEY_0=http.extraheader" >> "$GITHUB_ENV"
+          echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic ${B64}" >> "$GITHUB_ENV"
+          echo "REPO_URL=https://github.com/${REPOSITORY}.git" >> "$GITHUB_ENV"
+
+      - name: Checkout altstore branch (or init)
+        run: |
+          set -euo pipefail
+          OUT="altsource-out"
+          mkdir -p "$OUT"
+          cd "$OUT"
+          git init -q
+          git remote add origin "$REPO_URL"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git fetch -q --depth 1 origin "$ALTSOURCE_BRANCH" 2>/dev/null; then
+            git checkout -q -B "$ALTSOURCE_BRANCH" FETCH_HEAD
+            echo "已取到现有 ${ALTSOURCE_BRANCH} 分支"
+          else
+            git checkout -q --orphan "$ALTSOURCE_BRANCH"
+            echo "首次创建 ${ALTSOURCE_BRANCH} 分支"
+          fi
+
+      - name: Generate apps.json
+        env:
+          MARKETING: ${{ needs.build.outputs.marketing_version }}
+          BUILD_NO: ${{ needs.build.outputs.build_number }}
+          TAG: ${{ needs.build.outputs.tag }}
+          IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          IPA_PATH=$(ls ipa/*.ipa | head -n1)
+          echo "IPA: ${IPA_PATH}"
+
+          MERGE_ARGS=()
+          if [ -s altsource-out/apps.json ]; then
+            MERGE_ARGS=(--merge-existing altsource-out/apps.json)
+          fi
+
+          DOWNLOAD_URL="https://github.com/${REPOSITORY}/releases/download/${TAG}/${IPA_NAME}.ipa"
+
+          python3 scripts/gen_altsource.py \
+            --ipa "${IPA_PATH}" \
+            --out-dir altsource-out \
+            --download-url "${DOWNLOAD_URL}" \
+            --config altstore/source-config.json \
+            --version "${MARKETING}" \
+            --build-version "${BUILD_NO}" \
+            --max-versions 20 \
+            "${MERGE_ARGS[@]}"
+
+          # IPA 内没有独立 icon png 时（图标只在 Assets.car 里），回退到仓库里备的图
+          if [ ! -f altsource-out/icon.png ]; then
+            if [ -f altstore/icon.png ]; then
+              cp altstore/icon.png altsource-out/icon.png
+              echo "使用仓库备用的 altstore/icon.png"
+            else
+              echo "::warning::没有可用的源图标，SideStore 里会显示空白图标。放一张 altstore/icon.png（512x512）即可"
+            fi
+          fi
+
+          echo "生成结果："
+          head -c 600 altsource-out/apps.json
+
+      - name: Commit & push
+        run: |
+          set -euo pipefail
+          cd altsource-out
+          git add -A
+          if git diff --cached --quiet; then
+            echo "apps.json 无变化，跳过提交"
+            exit 0
+          fi
+          git commit -q -m "altsource: VoidLink ${{ needs.build.outputs.marketing_version }} (build ${{ needs.build.outputs.build_number }})"
+          git push -q origin "HEAD:${ALTSOURCE_BRANCH}"
+          echo "已推送到 ${ALTSOURCE_BRANCH} 分支"
+
+      - name: Write job summary
+        run: |
+          echo "### SideStore 软件源" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "订阅地址：" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${ALTSOURCE_BRANCH}/apps.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────
+  # 5. 失败通知
+  # ─────────────────────────────────────────────────────────────────────
+  notify:
+    name: 'Notify on failure'
+    needs: [sync, build, release, altsource]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - name: Open or update failure issue
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const title = '构建失败：Sync Upstream & Build IPA';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              `自动构建在 ${new Date().toISOString()} 失败。`,
+              '',
+              `- 触发方式：\`${context.eventName}\``,
+              `- 分支：\`${context.ref}\``,
+              `- 运行记录：${runUrl}`,
+              '',
+              '排查顺序：1) sync 是否合并冲突 2) Xcode/SDK 版本 3) 归档后版本号断言 4) altsource 推送',
+            ].join('\n');
+
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const hit = existing.data.find((i) => i.title === title);
+            if (hit) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: hit.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }

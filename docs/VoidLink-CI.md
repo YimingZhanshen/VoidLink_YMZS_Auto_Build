@@ -13,10 +13,11 @@
 https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/altstore/apps.json
 ```
 
-（首次跑通工作流后 `altstore` 分支才会出现；地址也会打印在 Actions 的 job summary 里。）
-
 SideStore：`Sources` → 右上角 `+` → 粘贴地址。
 AltStore：`Browse` → `Sources` → `+` → 粘贴地址。
+
+源由 CI 自动维护：每次构建成功后，`altstore` 分支上的 `apps.json` 会新增一条版本记录，
+历史版本保留最近 20 个。
 
 ---
 
@@ -37,12 +38,16 @@ AltStore：`Browse` → `Sources` → `+` → 粘贴地址。
 | 位置 | 形态 | 例 | 说明 |
 |---|---|---|---|
 | IPA `CFBundleShortVersionString` | 纯数字点分 | `2026.12.11` | AltStore 按语义化版本比较，**不能带 `-sha`** |
-| IPA `CFBundleVersion` | 整数 | `412` | 取 `github.run_number`，单调递增 |
-| git tag / release 标题 | 可读 | `2026.12.11-abcdef1` | 只给人看，不参与比较 |
-| IPA 文件名 | `VoidLink-<ver>-<build>.ipa` | `VoidLink-2026.12.11-412.ipa` | 无重名 |
+| IPA `CFBundleVersion` | 整数 | `104` | 取 `github.run_number`，单调递增 |
+| git tag / release 标题 | 可读 | `2026.12.11-3b75da5` | 只给人看，不参与比较 |
+| IPA 文件名 | `VoidLink-<ver>-<build>.ipa` | `VoidLink-2026.12.11-104.ipa` | 无重名 |
 
 构建后会回读归档产物的 `Info.plist` 断言两个版本号，不一致直接 fail ——
 防止"以为注入了其实没生效"这种会让源永久失效的静默故障。
+
+> 首次落地前，工程里是 `MARKETING_VERSION = 0.0.1` / `CURRENT_PROJECT_VERSION = x`，
+> 所有历史 IPA 的版本号都相同，这会让 SideStore 永远判定"已是最新"。
+> 现在这个问题已在构建阶段修掉。
 
 ---
 

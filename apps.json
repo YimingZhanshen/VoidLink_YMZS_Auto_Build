@@ -32,12 +32,22 @@
         }
       },
       "version": "2026.12.11",
-      "buildVersion": "104",
-      "versionDate": "2026-12-11T09:56:07Z",
-      "versionDescription": "VoidLink 2026.12.11 (104)",
-      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.11-3b75da5/VoidLink-2026.12.11-104.ipa",
-      "size": 19086877,
+      "buildVersion": "105",
+      "versionDate": "2026-12-11T10:05:52Z",
+      "versionDescription": "VoidLink 2026.12.11 (105)",
+      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.11-a6de7b3/VoidLink-2026.12.11-105.ipa",
+      "size": 19086875,
       "versions": [
+        {
+          "version": "2026.12.11",
+          "buildVersion": "105",
+          "date": "2026-12-11T10:05:52Z",
+          "localizedDescription": "VoidLink 2026.12.11 (105)",
+          "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.11-a6de7b3/VoidLink-2026.12.11-105.ipa",
+          "size": 19086875,
+          "sha256": "17e983a96c719fc955b0d664307272c95f2ce5a16d6be6ff87ebc7e210d4ac6f",
+          "minOSVersion": "14.0"
+        },
         {
           "version": "2026.12.11",
           "buildVersion": "104",

@@ -155,13 +155,24 @@ macos runner 镜像里通常**只预装一个** Xcode，这段代码几乎恒等
 **改**：显式 `-project VoidLink.xcodeproj`，并把 `-sdk iphoneos` 换成更现代的
 `-destination 'generic/platform=iOS'`。
 
-### 3.5 第三方 action 未 pin SHA
+### 3.5 第三方 action 未 pin SHA —— 已修
 
-`build.yml:329` 自己写了注释"建议固定到 commit SHA"，然后没做。
+原文自己写了注释"建议固定到 commit SHA"，然后没做。
 `softprops/action-gh-release@v2` 被供应链投毒的话，你的 release 就是投毒载体。
 
-**改**：`uses: softprops/action-gh-release@<40位SHA> # v2.2.2`。这条我没在你仓库里改，
-因为 SHA 需要在 GitHub release 页面确认，写错会直接失败。
+**已做**：全部 action 固定到 40 位 commit SHA，并同步升级到 node24 大版本
+（原来跑的 v4/v7/v2 系列用的还是 node20，GitHub 已在告警弃用）：
+
+| action | 原 | 现 | 用到的输入是否兼容 |
+|---|---|---|---|
+| `actions/checkout` | v4 | v7.0.1 | ✅ `ref` `fetch-depth` `submodules` `persist-credentials` 均保留 |
+| `actions/cache` | v4 | v6.1.0 | ✅ `path` `key` `restore-keys` |
+| `actions/upload-artifact` | v4 | v7.0.2 | ✅ `name` `path` `retention-days` `if-no-files-found` |
+| `actions/download-artifact` | v4 | v8.0.2 | ✅ `name` `path` |
+| `actions/github-script` | v7 | v9.0.0 | ✅ `script` |
+| `softprops/action-gh-release` | v2 | v3.0.5 | ✅ `tag_name` `body_path` `target_commitish` `files` `fail_on_unmatched_files` |
+
+升级前逐个拉了各 release 的 `action.yml` 核对输入名，确认没有改名/删除才动。
 
 ### 3.6 缺少 IPA 摘要
 
@@ -281,7 +292,7 @@ jobs:
 
 ---
 
-## 7. 交付物与落地步骤
+## 7. 交付物与落地状态
 
 ```
 voidlink-ci/
@@ -292,16 +303,39 @@ voidlink-ci/
 └── altstore/source-config.json     # 源外观 / 文案配置
 ```
 
-落地：
+### 已落地（线上可验证）
 
-1. 把 `.github/workflows/build.yml` 覆盖仓库原文件；
-2. 把 `scripts/gen_altsource.py`、`altstore/source-config.json` 提交到 `Integration` 分支；
-3. （可选）放一张 `altstore/icon.png`（512×512）作为备用源图标；
-4. Actions → `Sync Upstream & Build IPA` → Run workflow，勾 `force_build=true`；
-5. 第一次成功后 `altstore` 分支会自动出现，抄走 job summary 里的订阅地址；
-6. SideStore → Sources → `+` → 粘贴地址。
+| 项 | 状态 |
+|---|---|
+| `.github/workflows/build.yml` | ✅ 已推到 `Integration`（提交 `43625686`，后经 action 升级为 `a6de7b3c`） |
+| `scripts/gen_altsource.py` | ✅ 已推送 |
+| `altstore/source-config.json` | ✅ 已推送 |
+| `altstore/icon.png` | ✅ 已推送（取自工程 `1024x icon.png`，1024×1024） |
+| `docs/CI-REVIEW.md` / `docs/VoidLink-CI.md` | ✅ 已推送 |
+| 首次构建验证 | ✅ run [48756669701](https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/actions/runs/48756669701)：sync 12s → build 7m20s → release 26s → altsource 15s，全绿 |
+| 产物版本号 | ✅ `2026.12.11` / build `104`（归档后断言通过，不再是 `0.0.1`/`x`） |
+| `altstore` 分支 | ✅ 已自动创建，含 `apps.json` + `icon.png` |
 
-本地自测生成器（不需要 macOS）：
+实测构建环境：Xcode 26.6 / iPhoneOS SDK 26.5（SDK≥26 检查生效）。
+
+### 订阅地址（现在就能用）
+
+```
+https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/altstore/apps.json
+```
+
+SideStore：`Sources` → 右上角 `+` → 粘贴。
+
+### 日常操作
+
+| 场景 | 做法 |
+|---|---|
+| 上游更新 | 自动，无需干预（每天 UTC 18:00 检查） |
+| 强制重发一次 | Actions → Run workflow → `force_build=true` |
+| 只想验证编译不改源 | `skip_altsource=true` |
+| 锁死 runner | Settings → Variables 加 `MACOS_RUNNER=macos-26` |
+
+### 本地自测生成器（不需要 macOS）
 
 ```bash
 python3 scripts/make_test_ipa.py            # 造一个假 IPA
@@ -313,3 +347,14 @@ python3 scripts/gen_altsource.py \
 ```
 
 已实测：正常生成 ✓ / 增量合并保留历史 ✓ / 重复跑幂等 ✓ / 版本不一致拦截 ✓。
+
+---
+
+## 8. 遗留与下一步
+
+| 项 | 说明 |
+|---|---|
+| `scripts/make_test_ipa.py`、`scripts/Info.plist` | 只是本地自测夹具，没有推仓库（不需要进 CI 环境）。要一起管起来再提交。 |
+| 60 天 cron 保活 | 未启用，见 §6。要不要加看你对噪音提交的容忍度。 |
+| `raw.githubusercontent.com` 可达性 | 大陆网络常拉不动。若你设备不走代理，可改为把 `apps.json` 也挂到 release 或放自己服务器。 |
+| 构建缓存 | DerivedData 缓存已保留；若哪天出现陈旧索引导致编译怪错，用 `clean_cache=true` 绕过。 |

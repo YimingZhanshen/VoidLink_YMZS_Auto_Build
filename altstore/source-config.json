@@ -1,0 +1,31 @@
+{
+  "_comment": "AltSource 源级元数据。改这里就能改源的外观/文案，不用动脚本。app 的版本号、包名、权限描述全部由 IPA 自动提取，不要填在这里。",
+  "source": {
+    "name": "VoidLink · YMZS 自动构建",
+    "identifier": "io.github.yimingzhanshen.voidlink.autobuild",
+    "subtitle": "The-Fried-Fish/VoidLink 上游 Integration 分支自动 CI 构建版",
+    "description": "VoidLink（原 moonlight-zwm 分支）的自动构建软件源：每天检查上游 Integration 分支，有新提交就用 GitHub Actions 构建未签名 IPA 并发布。\n\n安装需 SideStore / AltStore 等自签名工具；IPA 未签名，由本机证书签名后安装。\n\n基于 The-Fried-Fish/VoidLink-previously-moonlight-zwm 构建，非官方分发。",
+    "iconURL": "https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/Integration/altstore/icon.png",
+    "website": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build",
+    "tintColor": "#243ddc",
+    "featuredApps": [
+      "com.voidlink.tf.iOS"
+    ],
+    "developerName": "The-Fried-Fish (auto-build by YMZS)",
+    "news": []
+  },
+  "appOverrides": {
+    "com.voidlink.tf.iOS": {
+      "name": "VoidLink",
+      "subtitle": "Moonlight/Sunshine 串流客户端（自动构建版）",
+      "category": "utilities",
+      "tintColor": "#243ddc",
+      "iconURL": "https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/Integration/altstore/icon.png",
+      "entitlements": [],
+      "screenshots": []
+    }
+  },
+  "templates": {
+    "localizedDescription": "基于 The-Fried-Fish/VoidLink 上游 Integration 分支的自动构建版本，每次上游有新提交即重新构建。\n\n· 串流协议沿用 Moonlight/Sunshine 体系\n· 支持本地网络发现、外接手柄、陀螺仪体感、麦克风重定向（需 Sunshine 基地版）\n· IPA 未签名，需 SideStore / AltStore 等工具用你自己的证书签名安装\n\n注意：bundle id 为 com.voidlink.tf.iOS 的 Release 构建；与上游 Debug 构建的 com.voidlink.tf.debug10.iOS 是两个独立 App，签名后可共存。"
+  }
+}

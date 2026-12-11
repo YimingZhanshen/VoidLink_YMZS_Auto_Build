@@ -56,7 +56,8 @@ VoidLink 是一款 iOS / iPadOS 上的**游戏串流客户端**，基于 [moonli
 | 版本回退 | 做不到 | 源里保留最近 20 个历史版本 |
 | 使用门槛 | 无 | 需要 SideStore / AltStore / TrollStore |
 
-**如果 App Store 版能满足你，请直接买。** 那是支持上游开发者最直接的方式。
+**如果 App Store 版能满足你，请直接买** —— [App Store 链接](https://apps.apple.com/cn/app/voidlink/id6747717070)。
+那是支持上游开发者最直接的方式。
 
 这个源存在的意义是另外三件事 👇
 

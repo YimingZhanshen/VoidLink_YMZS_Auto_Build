@@ -1,0 +1,55 @@
+{
+  "name": "VoidLink · YMZS 自动构建",
+  "identifier": "io.github.yimingzhanshen.voidlink.autobuild",
+  "subtitle": "The-Fried-Fish/VoidLink 上游 Integration 分支自动 CI 构建版",
+  "description": "VoidLink（原 moonlight-zwm 分支）的自动构建软件源：每天检查上游 Integration 分支，有新提交就用 GitHub Actions 构建未签名 IPA 并发布。\n\n安装需 SideStore / AltStore 等自签名工具；IPA 未签名，由本机证书签名后安装。\n\n基于 The-Fried-Fish/VoidLink-previously-moonlight-zwm 构建，非官方分发。",
+  "iconURL": "https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/Integration/altstore/icon.png",
+  "website": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build",
+  "tintColor": "#243ddc",
+  "featuredApps": [
+    "com.voidlink.tf.iOS"
+  ],
+  "apps": [
+    {
+      "name": "VoidLink",
+      "bundleIdentifier": "com.voidlink.tf.iOS",
+      "developerName": "The-Fried-Fish (auto-build by YMZS)",
+      "subtitle": "Moonlight/Sunshine 串流客户端（自动构建版）",
+      "localizedDescription": "基于 The-Fried-Fish/VoidLink 上游 Integration 分支的自动构建版本，每次上游有新提交即重新构建。\n\n· 串流协议沿用 Moonlight/Sunshine 体系\n· 支持本地网络发现、外接手柄、陀螺仪体感、麦克风重定向（需 Sunshine 基地版）\n· IPA 未签名，需 SideStore / AltStore 等工具用你自己的证书签名安装\n\n注意：bundle id 为 com.voidlink.tf.iOS 的 Release 构建；与上游 Debug 构建的 com.voidlink.tf.debug10.iOS 是两个独立 App，签名后可共存。",
+      "iconURL": "https://raw.githubusercontent.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/Integration/altstore/icon.png",
+      "tintColor": "#243ddc",
+      "category": "utilities",
+      "screenshots": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "Bluetooth access allows Moonlight to connect to Citrix X1 mice.",
+          "NSBluetoothPeripheralUsageDescription": "Bluetooth access allows Moonlight to connect to Citrix X1 mice.",
+          "NSCameraUsageDescription": "Scan QR codes to import ET network configurations.",
+          "NSLocalNetworkUsageDescription": "VoidLink uses the local network to connect to your gaming PC for streaming.",
+          "NSMicrophoneUsageDescription": "麦克风访问权限允许VoidLink 实现麦克风重定向。麦克风重定向仅支持Sunshine基地版。\n\nVoidLink uses microphone to stream your voice to PC host. Microphone redirection works with Sunshine-Foundation (a fork of Sunshine) only.",
+          "NSMotionUsageDescription": "VoidLink uses the device Gyro and Acceleration data to emulate motion controls when streaming."
+        }
+      },
+      "version": "2026.12.11",
+      "buildVersion": "104",
+      "versionDate": "2026-12-11T09:56:07Z",
+      "versionDescription": "VoidLink 2026.12.11 (104)",
+      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.11-3b75da5/VoidLink-2026.12.11-104.ipa",
+      "size": 19086877,
+      "versions": [
+        {
+          "version": "2026.12.11",
+          "buildVersion": "104",
+          "date": "2026-12-11T09:56:07Z",
+          "localizedDescription": "VoidLink 2026.12.11 (104)",
+          "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.11-3b75da5/VoidLink-2026.12.11-104.ipa",
+          "size": 19086877,
+          "sha256": "6f3a8ffb5578cd572723aa5e13b6b4a589efc5d2ef2609fc30ae40baa5a74b28",
+          "minOSVersion": "14.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

@@ -25,19 +25,29 @@
         "privacy": {
           "NSBluetoothAlwaysUsageDescription": "Bluetooth access allows Moonlight to connect to Citrix X1 mice.",
           "NSBluetoothPeripheralUsageDescription": "Bluetooth access allows Moonlight to connect to Citrix X1 mice.",
-          "NSCameraUsageDescription": "Scan QR codes to import ET network configurations.",
+          "NSCameraUsageDescription": "Scan QR codes to import EasyTier network configurations.",
           "NSLocalNetworkUsageDescription": "VoidLink uses the local network to connect to your gaming PC for streaming.",
           "NSMicrophoneUsageDescription": "麦克风访问权限允许VoidLink 实现麦克风重定向。麦克风重定向仅支持Sunshine基地版。\n\nVoidLink uses microphone to stream your voice to PC host. Microphone redirection works with Sunshine-Foundation (a fork of Sunshine) only.",
           "NSMotionUsageDescription": "VoidLink uses the device Gyro and Acceleration data to emulate motion controls when streaming."
         }
       },
-      "version": "2026.12.12",
-      "buildVersion": "106",
-      "versionDate": "2026-12-12T09:15:20Z",
-      "versionDescription": "VoidLink 2026.12.12 (106)",
-      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.12-9f45b84/VoidLink-2026.12.12-106.ipa",
-      "size": 19284734,
+      "version": "2026.12.13",
+      "buildVersion": "107",
+      "versionDate": "2026-12-13T07:23:25Z",
+      "versionDescription": "VoidLink 2026.12.13 (107)",
+      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.13-5d50e2d/VoidLink-2026.12.13-107.ipa",
+      "size": 19350674,
       "versions": [
+        {
+          "version": "2026.12.13",
+          "buildVersion": "107",
+          "date": "2026-12-13T07:23:25Z",
+          "localizedDescription": "VoidLink 2026.12.13 (107)",
+          "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.13-5d50e2d/VoidLink-2026.12.13-107.ipa",
+          "size": 19350674,
+          "sha256": "c339648fb86f565e7f63ca7f722a418cb25f2884392b09de874fd320cb385b5b",
+          "minOSVersion": "14.0"
+        },
         {
           "version": "2026.12.12",
           "buildVersion": "106",

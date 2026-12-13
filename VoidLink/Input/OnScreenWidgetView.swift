@@ -1975,7 +1975,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
         setupLabelFonts()
         
         var text = self.widgetLabel.contains("#") ? "\(self.widgetLabel.split(separator: "#").first ?? "")" : LocalizationHelper.localizedString(forKey: self.widgetLabel)
-        
+        let isPartOfWidgetKeyboard = OnScreenWidgetView.mapping[self.parentSequence]?.widgetLabel == "=widgetKeyboard"
+        text = isPartOfWidgetKeyboard ? localizedKeyLabel(text) : text
+
         if !OnScreenWidgetView.editMode, self.widgetType == .touchPad, !self.hasTemporaryLabel {
             text = ""
         }
@@ -2043,7 +2045,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         let cmdText = cleanedCmdStringLabelText()
         let labelText = label.text ?? label.attributedText?.string ?? ""
         let duplicatesLabelText = cmdText.uppercased() == labelText.uppercased()
-        
+
         let cmdAttr = NSAttributedString(
             string: cmdText,
             attributes: [
@@ -6187,4 +6189,30 @@ extension OnScreenWidgetView {
         }
         return input * (stickThumbMaxOffset / stickInputScale)
     }
+}
+
+// MARK: - Widget Localization
+
+extension OnScreenWidgetView {
+
+    private func localizedKeyLabel(_ text: String) -> String {
+        guard text == cmdString else { return text }
+
+        switch Bundle.main.preferredLocalizations.first {
+        case "ko":
+            guard let jamo = Self.dubeolsikJamo[text] else { return text }
+            return "\(text) \(jamo)"
+        default:
+            return text
+        }
+    }
+
+
+    // MARK: - Korean (Dubeolsik)
+    // In Korean, letter keys (cmd is the same single letter, so not gamepad A/B/X/Y) also show the 2-set jamo
+    private static let dubeolsikJamo: [String: String] = [
+        "Q": "ㅂ", "W": "ㅈ", "E": "ㄷ", "R": "ㄱ", "T": "ㅅ", "Y": "ㅛ", "U": "ㅕ", "I": "ㅑ", "O": "ㅐ", "P": "ㅔ",
+        "A": "ㅁ", "S": "ㄴ", "D": "ㅇ", "F": "ㄹ", "G": "ㅎ", "H": "ㅗ", "J": "ㅓ", "K": "ㅏ", "L": "ㅣ",
+        "Z": "ㅋ", "X": "ㅌ", "C": "ㅊ", "V": "ㅍ", "B": "ㅠ", "N": "ㅜ", "M": "ㅡ",
+    ]
 }

@@ -602,6 +602,255 @@
         }
       }
     },
+    "Keep holding with your left hand, and slide on the [Arrow keys] touchpad with your right hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep holding with your left hand, and slide on the [Arrow keys] touchpad with your right hand."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手の指で押さえたまま、右手の指で［方向キー］タッチパッドをスライドします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼손 손가락으로 계속 누른 채, 오른손 손가락으로[방향키]터치패드를 밀어 보세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑动[方向键]触控板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑動[方向鍵]觸控板"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑動[方向鍵]觸控板"
+          }
+        }
+      }
+    },
+    "Keep holding with your left hand, and slide on the [Mouse wheel] touchpad with your right hand." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep holding with your left hand, and slide on the [Mouse wheel] touchpad with your right hand."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手の指で押さえたまま、右手の指で［マウスホイール］タッチパッドをスライドします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼손 손가락으로 계속 누른 채, 오른손 손가락으로[마우스 휠]터치패드를 밀어 보세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑动[滚轮]触控板"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑動[滾輪]觸控板"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左手手指保持按住，右手手指滑動[滾輪]觸控板"
+          }
+        }
+      }
+    },
+    "Maybe Later" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maybe Later"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あとで試す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에 시도"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后再说"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以後再說"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以後再說"
+          }
+        }
+      }
+    },
+    "Tap the host icon to open Host Settings (custom resolutions, IP management)." : {
+      "comment" : "Host card first-touch onboarding guide.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the host icon to open Host Settings (custom resolutions, IP management)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストアイコンをタップしてホスト設定（カスタム解像度、IP管理）を開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 아이콘을 눌러 호스트 설정(사용자 지정 해상도, IP 관리)을 열어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击主机图标打开主机设置（自定义分辨率、IP管理）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下主機圖示以開啟主機設定（自訂解析度、IP管理）。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下主機圖示以開啟主機設定（自訂解像度、IP管理）。"
+          }
+        }
+      }
+    },
+    "Tap the host icon to open Host Settings (display policies, custom resolutions, IP management)." : {
+      "comment" : "Host card first-touch onboarding guide.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the host icon to open Host Settings (display policies, custom resolutions, IP management)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストアイコンをタップしてホスト設定（ディスプレイポリシー、カスタム解像度、IP管理）を開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 아이콘을 눌러 호스트 설정(디스플레이 정책, 사용자 지정 해상도, IP 관리)을 열어요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击主机图标打开主机设置（显示策略、自定义分辨率、IP管理）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下主機圖示以開啟主機設定（顯示策略、自訂解析度、IP管理）。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點一下主機圖示以開啟主機設定（顯示策略、自訂解像度、IP管理）。"
+          }
+        }
+      }
+    },
+    "The beacon icon represents Foundation-Sunshine. The Wi-Fi icon represents a generic Sunshine host." : {
+      "comment" : "Host card first-touch onboarding guide.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The beacon icon represents Foundation-Sunshine. The Wi-Fi icon represents a generic Sunshine host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビーコンアイコンはFoundation-Sunshineを、Wi-Fiアイコンは通常のSunshineを表します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비콘 아이콘은 Foundation-Sunshine을, Wi-Fi 아이콘은 일반 Sunshine을 뜻해요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“信标”图标代表 Sunshine 基地版，Wi-Fi 图标代表普通 Sunshine。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「信標」圖示代表 Sunshine 基地版，Wi-Fi 圖示代表一般 Sunshine。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「信標」圖示代表 Sunshine 基地版，Wi-Fi 圖示代表一般 Sunshine。"
+          }
+        }
+      }
+    },
     "[ Bring up soft keyboard ]" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24121,37 +24370,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "After long-pressing any button for 2 seconds, you can drag to reorder buttons or delete them."
+            "value" : "Soft Keyboard Toolbar: Touch and hold any button for 1 second to edit the toolbar. Drag buttons to rearrange them, or tap the minus sign to remove a button."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "任意のボタンを2秒間長押しすると、ドラッグしてボタンの並べ替えや削除ができます。"
+            "value" : "ソフトウェアキーボードツールバー: 任意のボタンを1秒間長押しすると、ドラッグしてボタンの並べ替えや削除ができます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아무 버튼이나 2초 길게 누르면 끌어서 순서를 바꾸거나 지울 수 있어요."
+            "value" : "화면 키보드 도구 막대: 아무 버튼이나 1초 길게 누르면 끌어서 순서를 바꾸거나 지울 수 있어요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "长按任意按键2秒后，可拖拽调整按键顺序、删除按键"
+            "value" : "软键盘工具栏: 长按任意按键 1 秒即可进入编辑模式。拖动按键可调整顺序，轻点减号可删除按键。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "長按任意按鍵2秒後，可拖曳調整按鍵順序、刪除按鍵"
+            "value" : "軟鍵盤工具列: 長按任一按鍵 1 秒即可進入編輯模式。拖曳按鍵可調整順序，點一下減號可刪除按鍵。"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "長按任意按鍵2秒後，可拖曳調整按鍵順序、刪除按鍵"
+            "value" : "軟鍵盤工具列: 長按任一按鍵 1 秒即可進入編輯模式。拖曳按鍵可調整順序，點一下減號可刪除按鍵。"
           }
         }
       }
@@ -25126,6 +25375,76 @@
         }
       }
     },
+    "Don’t Show Again" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今後表示しない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 보지 않기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再提示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再提示"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不再提示"
+          }
+        }
+      }
+    },
+    "Read Later" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "後で読む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以后再看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以後再看"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後再看"
+          }
+        }
+      }
+    },
     "Later" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26019,37 +26338,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Legacy Frame Pacing and No Frame Pacing modes may reduce streaming performance or cause frequent jitter and stuttering, and do not support screen-off keep-alive or background streaming without Picture-in-Picture. \n\nTap [Confirm] to continue.\nTap [Cancel] to return to Queue Buffering mode."
+            "value" : "Legacy Frame Pacing and No Frame Pacing modes may reduce streaming performance or cause frequent jitter and stuttering.\n\nTap [Confirm] to continue.\nTap [Cancel] to return to Queue Buffering mode."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "レガシーフレームペーシングおよびフレームペーシングなしモードでは、ストリーミング性能が低下したり、頻繁なジッターやカクつきが発生したりする可能性があります。また、画面オフ時の接続維持やピクチャーインピクチャーなしのバックグラウンドストリーミングには対応していません。\n\n続行するには「確定」をタップしてください。\nキューバッファリングモードに戻るには「キャンセル」をタップしてください。"
+            "value" : "レガシーフレームペーシングおよびフレームペーシングなしモードでは、ストリーミング性能が低下したり、頻繁なジッターやカクつきが発生したりする可能性があります。\n\n続行するには「確定」をタップしてください。\nキューバッファリングモードに戻るには「キャンセル」をタップしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "레거시 프레임 페이싱과 페이싱 없음 모드는 스트리밍 성능이 떨어지거나 화면 떨림·끊김이 잦을 수 있어요. 또 화면 꺼짐 유지와 PiP 없는 백그라운드 스트리밍을 지원하지 않아요.\n\n계속하려면 [확인]을 누르세요.\n[취소]를 누르면 큐 버퍼링 모드로 돌아가요."
+            "value" : "레거시 프레임 페이싱과 페이싱 없음 모드는 스트리밍 성능이 떨어지거나 화면 떨림·끊김이 잦을 수 있어요.\n\n계속하려면 [확인]을 누르세요.\n[취소]를 누르면 큐 버퍼링 모드로 돌아가요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "传统帧步进、无帧步进模式将导致串流性能衰减，或频繁的画面抖动和卡顿，且不支持熄屏保持以及无画中画的后台串流。\n\n点【确定】以继续。\n点【取消】返回队列缓冲模式。"
+            "value" : "传统帧步进、无帧步进模式将导致串流性能衰减，或频繁的画面抖动和卡顿。\n\n点【确定】以继续。\n点【取消】返回队列缓冲模式。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "傳統影格步調、無影格步調模式可能導致串流效能下降，或頻繁發生畫面抖動與卡頓，且不支援熄屏保持及無子母畫面的背景串流。\n\n點選【確定】以繼續。\n點選【取消】返回佇列緩衝模式。"
+            "value" : "傳統影格步調、無影格步調模式可能導致串流效能下降，或頻繁發生畫面抖動與卡頓。\n\n點選【確定】以繼續。\n點選【取消】返回佇列緩衝模式。"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "傳統影格步調、無影格步調模式可能導致串流效能下降，或頻繁發生畫面抖動與卡頓，且不支援熄屏保持及無子母畫面的背景串流。\n\n點選【確定】以繼續。\n點選【取消】返回佇列緩衝模式。"
+            "value" : "傳統影格步調、無影格步調模式可能導致串流效能下降，或頻繁發生畫面抖動與卡頓。\n\n點選【確定】以繼續。\n點選【取消】返回佇列緩衝模式。"
           }
         }
       }
@@ -32457,88 +32776,6 @@
         }
       }
     },
-    "Please slide on the arrow-key touchpad." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Please slide on the arrow-key touchpad."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "方向キーのタッチパッド上で指をスライドしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "방향키 터치패드를 밀어 보세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请滑动方向键触控板。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請滑動方向鍵觸控板。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請滑動方向鍵觸控板。"
-          }
-        }
-      }
-    },
-    "Please slide on the mouse-wheel touchpad." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Please slide on the mouse-wheel touchpad."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マウスホイールのタッチパッド上で指をスライドしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "마우스 휠 터치패드를 밀어 보세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请滑动鼠标滚轮触控板。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請滑動滑鼠滾輪觸控板。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請滑動滑鼠滾輪觸控板。"
-          }
-        }
-      }
-    },
     "Pofiles imported" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34205,6 +34442,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "即刻購買"
+          }
+        }
+      }
+    },
+    "Push to talk" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プッシュ・トゥ・トーク"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "눌러서 말하기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对讲机"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對講機"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對講機"
           }
         }
       }
@@ -36461,6 +36733,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試"
+          }
+        }
+      }
+    },
+    "reverseBarrelRollStackTip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reverses the barrel rotation direction sent to the host. Use this if your brush rotates in the opposite direction to your Apple Pencil Pro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラシが Apple Pencil Pro の軸を回した方向と逆に回転する場合は、この設定をオンにしてホストに送信する回転方向を反転できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "브러시가 Apple Pencil Pro를 돌리는 방향과 반대로 회전하면 이 옵션을 켜서 호스트에 전송되는 회전 방향을 반대로 바꾸세요."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果筆刷的旋轉方向與 Apple Pencil Pro 的筆軸旋轉方向相反，可以開啟此選項，反轉傳送給主機的旋轉方向。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果画笔的旋转方向与 Apple Pencil Pro 的笔轴旋转方向相反，可以开启此选项，反转发送给主机的旋转方向。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果筆刷的旋轉方向與 Apple Pencil Pro 的筆軸旋轉方向相反，可以開啟此選項，反轉傳送給主機的旋轉方向。"
           }
         }
       }
@@ -42917,42 +43230,6 @@
         }
       }
     },
-    "Tap the host icon to open Host Settings." : {
-      "comment" : "Host card first-touch onboarding guide.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ホストアイコンをタップしてホスト設定を開きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "호스트 아이콘을 누르면 호스트 설정이 열려요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "点击主机图标打开主机设置"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "點一下主機圖示以開啟主機設定"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "點一下主機圖示以開啟主機設定"
-          }
-        }
-      }
-    },
     "Tap the host icon to preset multiple custom resolutions in Host Settings. You can hide this option and restore it in the Experimental section." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -43802,31 +44079,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The widget operation guide is important for understanding VoidLink's touch streaming interactions. Are you sure you want to end it?"
+            "value" : "The widget operation guide is important for understanding VoidLink's touch streaming interactions. Are you sure you want to end it?\n(You can restart this guide at any time.)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウィジェット操作ガイドはVoidLinkのタッチストリーミング操作を理解するために重要です。終了しますか？"
+            "value" : "ウィジェット操作ガイドはVoidLinkのタッチストリーミング操作を理解するために重要です。終了しますか？\n（このガイドはいつでもやり直せます）"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "위젯 조작 안내는 VoidLink의 터치 스트리밍 조작 방식을 익히는 데 중요해요. 안내를 끝낼까요?"
+            "value" : "위젯 조작 안내는 VoidLink의 터치 스트리밍 조작 방식을 익히는 데 중요해요. 안내를 끝낼까요?\n(이 안내는 언제든 다시 시작할 수 있어요)"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控件操作嚮導對於了解 VoidLink 觸控串流互動方式非常重要，確認終止嗎？\n（可以隨時重新啟動此嚮導）"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控件操作向导对于了解 VoidLink 触控串流交互方式非常重要，确认终止吗？"
+            "value" : "控件操作向导对于了解 VoidLink 触控串流交互方式非常重要，确认终止吗？\n（可以随时重启该向导）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控件操作嚮導對於了解 VoidLink 觸控串流互動方式非常重要，確認終止嗎？"
+            "value" : "控件操作嚮導對於了解 VoidLink 觸控串流互動方式非常重要，確認終止嗎？\n（可以隨時重新啟動此嚮導）"
           }
         }
       }
@@ -46957,6 +47240,29 @@
         }
       }
     },
+    "Velocity stick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度矢量摇杆"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度向量搖桿"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度向量搖桿"
+          }
+        }
+      }
+    },
     "Velocity-based left stick pad" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -48077,6 +48383,29 @@
         }
       }
     },
+    "Wheel stick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "方向轮摇杆"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "方向輪搖桿"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "方向輪搖桿"
+          }
+        }
+      }
+    },
     "WheelPad" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -48108,42 +48437,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "滾輪觸控板"
-          }
-        }
-      }
-    },
-    "When online, a beacon icon means the host runs Sunshine that supports display policies configured by VoidLink, such as Foundation Sunshine. A Wi-Fi signal icon means the host runs standard Sunshine." : {
-      "comment" : "Host card first-touch onboarding guide.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オンライン時、ビーコンアイコンが表示されているホストは、Foundation SunshineなどVoidLinkからのディスプレイポリシー設定に対応したSunshineを実行しています。Wi-Fiアイコンは通常のSunshineを実行していることを示します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "온라인일 때 비콘 아이콘은 Foundation Sunshine처럼 VoidLink의 디스플레이 설정을 지원하는 Sunshine이라는 뜻이에요. Wi-Fi 아이콘은 일반 Sunshine이에요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在线时显示信标图案，代表主机运行支持由VoidLink配置显示策略的Sunshine, 如 Foundation Sunshine (Sunshine 基地版)。显示WiFi信号图案，代表主机运行普通 Sunshine。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在線上時顯示信標圖示，表示主機執行支援由 VoidLink 設定顯示策略的 Sunshine，例如 Foundation Sunshine（Sunshine 基地版）。顯示 Wi-Fi 訊號圖示，表示主機執行一般 Sunshine。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在線上時顯示信標圖示，表示主機執行支援由 VoidLink 設定顯示策略的 Sunshine，例如 Foundation Sunshine（Sunshine 基地版）。顯示 Wi-Fi 訊號圖示，表示主機執行一般 Sunshine。"
           }
         }
       }
@@ -48323,37 +48616,37 @@
         }
       }
     },
-    "Widget tutorial completed. Enjoy streaming!" : {
+    "Widget tutorial completed." : {
       "extractionState" : "manual",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウィジェットの操作ガイドを完了しました。ストリーミングをお楽しみください。"
+            "value" : "ウィジェットの操作ガイドを完了しました。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "위젯 안내를 마쳤어요. 즐거운 스트리밍 되세요!"
+            "value" : "위젯 조작 안내를 마쳤어요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已完成控件操作向导，祝您串流愉快"
+            "value" : "已完成控件操作向导"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已完成控件操作導覽，祝您串流愉快"
+            "value" : "已完成控件操作導覽"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已完成控件操作導覽，祝您串流愉快"
+            "value" : "已完成控件操作導覽"
           }
         }
       }

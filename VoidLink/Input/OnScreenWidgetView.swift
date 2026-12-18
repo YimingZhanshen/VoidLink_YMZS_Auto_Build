@@ -3440,7 +3440,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
             if self.widgetType == WidgetTypeEnum.touchPad && touches.count == 1{ // don't use event?.allTouches?.count here, it will counts all touches including the ones captured by other UIViews
                 switch self.touchPadString {
                 case "LSWHEEL","RSWHEEL":
-                    GenericUtils.handleStickWheelTip(in: self.parentViewController)
+                    TipDialogCoordinator.probeStream(touchPadString == "LSWHEEL" ? .stickWheel : .rightStickWheel, in: parentViewController)
                     self.getVector(touch: touch)
                     self.handleStickWheelMove(touch: touch)
                     if quickDoubleTapDetected {
@@ -3451,7 +3451,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     self.inertialScroller.timer?.pause()
                     self.handleTouchpadDoubleTapButtonDownEvent()
                 case "RSVPAD":
-                    GenericUtils.handleVelocityBasedTouchpadTip(in: self.parentViewController)
+                    TipDialogCoordinator.probeStream(.velocityPad, in: parentViewController)
                     self.clearRightStickTouchPadFlag()
                     self.inertialScroller.timer?.pause()
                     self.handleTouchpadDoubleTapButtonDownEvent()
@@ -4213,7 +4213,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     private func handleMotionControlButtonDown(){
-        GenericUtils.handleGyroButtonTip(in: self.parentViewController)
+        TipDialogCoordinator.probeStream(.gyroButton, in: parentViewController)
         switch self.motionControlButtonString {
         case "GYRO":
             self.motionHandler?.startMotionControlByOnScreenButton(self, yawFactor: yawFactor, pitchFactor: pitchFactor, rollFactor: rollFactor)
@@ -5150,10 +5150,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         self.autoDockIsDocked = true
         UIView.animate(
-            withDuration: 0.1,
+            withDuration: Self.onboardingProbe != nil ? 0 : 0.1,
             delay: 0,
             usingSpringWithDamping: OnScreenWidgetView.autoDockGoDamping,
-            initialSpringVelocity: 0.35,
+            initialSpringVelocity: Self.onboardingProbe != nil ? 0 : 0.35,
             options: [.allowUserInteraction, .curveEaseOut]
         ) {
             self.frame = targetFrame
@@ -5177,7 +5177,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 self.autoDockStopSettledAlphaTimer()
                 self.autoDockSettledAlphaTimer = Timer.scheduledTimer(withTimeInterval: OnScreenWidgetView.autoDockSettledAlphaDelay, repeats: false) { [weak self] _ in
                     guard let self, self.autoDockIsDocked else { return }
-                    UIView.animate(withDuration: 0.17, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
+                    UIView.animate(withDuration: Self.onboardingProbe != nil ? 0 : 0.17, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
                         self.isUserInteractionEnabled = true
                         self.alpha = PublicUtils.isTVOS ? 0 : self.autoDockSettledAlpha
                     }

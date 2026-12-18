@@ -31,13 +31,23 @@
           "NSMotionUsageDescription": "VoidLink uses the device Gyro and Acceleration data to emulate motion controls when streaming."
         }
       },
-      "version": "2026.12.16",
-      "buildVersion": "110",
-      "versionDate": "2026-12-16T08:26:53Z",
-      "versionDescription": "VoidLink 2026.12.16 (110)",
-      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.16-5f3edf0/VoidLink-2026.12.16-110.ipa",
-      "size": 19425626,
+      "version": "2026.12.19",
+      "buildVersion": "113",
+      "versionDate": "2026-12-18T21:40:08Z",
+      "versionDescription": "VoidLink 2026.12.19 (113)",
+      "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.19-c5b18e1/VoidLink-2026.12.19-113.ipa",
+      "size": 19429001,
       "versions": [
+        {
+          "version": "2026.12.19",
+          "buildVersion": "113",
+          "date": "2026-12-18T21:40:08Z",
+          "localizedDescription": "VoidLink 2026.12.19 (113)",
+          "downloadURL": "https://github.com/YimingZhanshen/VoidLink_YMZS_Auto_Build/releases/download/2026.12.19-c5b18e1/VoidLink-2026.12.19-113.ipa",
+          "size": 19429001,
+          "sha256": "4040d87ac2d1c5336b3032223337201271e9308da72961481c0e35ddeb938e56",
+          "minOSVersion": "14.0"
+        },
         {
           "version": "2026.12.16",
           "buildVersion": "110",

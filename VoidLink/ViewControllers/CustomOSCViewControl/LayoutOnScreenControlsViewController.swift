@@ -35,6 +35,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private var editorWidgetProfileName: String?
     private var layoutDirectionChangeGeneration = 0
     private weak var layoutDirectionAlert: UIAlertController?
+    private var checkedInitialLayoutDirection = false
+    private var initialLayoutDirectionChoicePending = false
+    private var initialLayoutDirection: OSCLayoutOrientation?
+    private var editorWorkingProfile: OSCProfile?
+    private var orientationChoicePrimarySnapshot: OSCProfile?
 
     var layoutOSC: LayoutOnScreenControls!
     var onScreenWidgetViews = NSMutableSet()
@@ -424,7 +429,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         let dataMan = DataManager()
         let currentSettings = dataMan.retrieveSettings()
-        if currentSettings?.unlockDisplayOrientation == true {
+        if let currentSettings, currentSettings.displayRotationMode != .off {
             return .all
         } else {
             return PublicUtils.isIPhone ? .landscape : getCurrentOrientation()
@@ -517,6 +522,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Returning from either direction dialog must not reload the profile or
+        // invalidate the saved snapshot between the two consecutive questions.
+        if initialLayoutDirectionChoicePending || layoutDirectionAlert != nil {
+            OnScreenWidgetView.editMode = true
+            return
+        }
         if layoutEditorOnboarding?.layoutEditorOnboardingTerminationLessonActive == true {
             OnScreenWidgetView.editMode = true
             return
@@ -540,9 +551,6 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         setupWidgetPanel()
         // print("loadingMode \(profileSelectorLoadingMode)")
         profileRefresh()
-        if profileSelectorLoadingMode == .selectProfileFromLayoutTool, layoutEditorOnboarding == nil {
-            layoutEditorOnboarding = LayoutEditorOnboarding.install(using: self)
-        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -609,23 +617,33 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.hideStickIndicators()
             self.clearOnScreenWidgets()
 
-            var oscProfile: OSCProfile?
+            var candidateProfile: OSCProfile?
             
             if let profileSelector = self.profileSelectorViewController, profileSelector.profiles.count > 0 {
-                oscProfile = profileSelector.profiles[profileSelector.selectedProfileIndex] as? OSCProfile
+                candidateProfile = profileSelector.profiles[profileSelector.selectedProfileIndex] as? OSCProfile
             }
             else {
-                oscProfile = self.profilesManager?.getSelectedProfile()
+                candidateProfile = self.profilesManager?.getSelectedProfile()
             }
             
-            guard let oscProfile = oscProfile else { return }
+            guard let requestedProfile = candidateProfile else { return }
+            // The selector can predate a Save that added the second layout.
+            let oscProfile = self.profilesManager.getAllProfiles().compactMap { $0 as? OSCProfile }
+                .first(where: { $0.name == requestedProfile.name }) ?? requestedProfile
             if self.editorWidgetProfileName != oscProfile.name {
                 self.editorWidgetProfileName = oscProfile.name
+                // A newly selected profile has its own original orientation.
+                // Same-profile reloads retain the user's existing choice.
+                self.checkedInitialLayoutDirection = false
                 self.layoutDirectionChangeGeneration += 1
                 self.layoutDirectionAlert?.dismiss(animated: false)
                 self.layoutDirectionAlert = nil
+                self.initialLayoutDirectionChoicePending = false
+                self.initialLayoutDirection = nil
                 self.editorWidgetLayoutBounds = nil
                 self.editorWidgetLayoutOrientation = nil
+                self.editorWorkingProfile = oscProfile.mutableCopy() as? OSCProfile
+                self.orientationChoicePrimarySnapshot = nil
             }
             
             if self.profileSelectorLoadingMode == .selectProfileFromStreamView, oscProfile.name == "Default" {
@@ -636,12 +654,40 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 NotificationCenter.default.post(name: Notification.Name("GameProfileSelectedNotification"), object: oscProfile)
             }
             
-            self.loadWidgets(from: oscProfile)
+            if let working = self.editorWorkingProfile, !OSCProfilesManager.hasIndependentLayouts(working) {
+                self.editorWorkingProfile = oscProfile.mutableCopy() as? OSCProfile
+            }
+            let layoutOwner = self.editorWorkingProfile ?? oscProfile
+            let viewportDirection: OSCLayoutOrientation = self.view.bounds.width >= self.view.bounds.height ? .landscape : .portrait
+            if OSCProfilesManager.hasIndependentLayouts(layoutOwner) {
+                self.editorWidgetLayoutBounds = nil
+                self.editorWidgetLayoutOrientation = viewportDirection
+            }
+            self.loadWidgets(from: OSCProfilesManager.layoutProfile(layoutOwner, orientation: viewportDirection))
+            if self.selectedWidget == nil { self.updateCurrentProfileTitle() }
             self.hasSavedSinceLastWidgetReload = false
 
             if !self.quickSwitchEnabled {
                 self.originalTrackPointEnabled = OnScreenWidgetView.trackPointEnabled
                 OnScreenWidgetView.trackPointEnabled = true
+            }
+            if self.profileSelectorLoadingMode == .selectProfileFromLayoutTool {
+                if !self.checkedInitialLayoutDirection {
+                    self.checkedInitialLayoutDirection = true
+                    let direction: OSCLayoutOrientation = layoutOwner.name == "Default" ? .landscape : layoutOwner.layoutOrientation
+                    let currentDirection: OSCLayoutOrientation = self.view.bounds.width >= self.view.bounds.height ? .landscape : .portrait
+                    // Missing metadata keeps the legacy direct-load behavior,
+                    // including Default profiles whose runtime policy is landscape.
+                    if layoutOwner.name != "Default", !OSCProfilesManager.hasIndependentLayouts(layoutOwner),
+                       layoutOwner.layoutOrientation != .unspecified, direction != currentDirection {
+                        self.orientationChoicePrimarySnapshot = layoutOwner.mutableCopy() as? OSCProfile
+                        self.initialLayoutDirectionChoicePending = true
+                        self.initialLayoutDirection = direction
+                        self.offerLayoutDirectionChoice(from: self.view.bounds, direction: direction,
+                                                        generation: self.layoutDirectionChangeGeneration, original: true)
+                    }
+                }
+                self.installLayoutEditorOnboardingWhenReady()
             }
         }
     }
@@ -887,13 +933,40 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             
             let oldSize = view.bounds.size
             guard oldSize.width > 0, oldSize.height > 0, size.width > 0, size.height > 0 else { return }
+            guard oldSize != size else { viewWillBeResized = false; return }
             let directionChanged = (oldSize.width >= oldSize.height) != (size.width >= size.height)
             let previousLayoutBounds = editorWidgetLayoutBounds ?? CGRect(origin: .zero, size: oldSize)
             let previousDirection = editorWidgetLayoutOrientation ?? (oldSize.width >= oldSize.height ? OSCLayoutOrientation.landscape : .portrait)
+            let initialDirection = initialLayoutDirectionChoicePending ? initialLayoutDirection : nil
             layoutDirectionChangeGeneration += 1
             let generation = layoutDirectionChangeGeneration
             layoutDirectionAlert?.dismiss(animated: false)
             layoutDirectionAlert = nil
+            initialLayoutDirectionChoicePending = false
+            initialLayoutDirection = nil
+            if let working = editorWorkingProfile, OSCProfilesManager.hasIndependentLayouts(working) {
+                let snapshot = profilesManager.captureLayout(layoutOSC.oscButtonLayerPool, profile: working, orientation: previousDirection)
+                OSCProfilesManager.storeLayout(snapshot, in: working, orientation: previousDirection)
+                if directionChanged {
+                    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                        guard let self, self.layoutDirectionChangeGeneration == generation else { return }
+                        self.setupWidgetPanel()
+                        self.updateViewBounds()
+                        self.clearOnScreenWidgets()
+                        self.editorWidgetLayoutBounds = nil
+                        let direction: OSCLayoutOrientation = self.view.bounds.width >= self.view.bounds.height ? .landscape : .portrait
+                        self.editorWidgetLayoutOrientation = direction
+                        self.loadWidgets(from: OSCProfilesManager.layoutProfile(working, orientation: direction))
+                        self.hasSavedSinceLastWidgetReload = false
+                    }
+                    return
+                }
+            }
+            if let working = editorWorkingProfile, OSCProfilesManager.canCreateIndependentLayouts(working), !OSCProfilesManager.hasIndependentLayouts(working) {
+                orientationChoicePrimarySnapshot = previousDirection == working.layoutOrientation
+                    ? profilesManager.captureLayout(layoutOSC.oscButtonLayerPool, profile: working, orientation: previousDirection)
+                    : working.mutableCopy() as? OSCProfile
+            }
             let scaleX = size.width / oldSize.width
             let scaleY = size.height / oldSize.height
 
@@ -931,7 +1004,20 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 }
                 self.setupWidgetPanel()
                 self.updateViewBounds()
-                guard !context.isCancelled, self.layoutDirectionChangeGeneration == generation else { return }
+                guard self.layoutDirectionChangeGeneration == generation else { return }
+                if let initialDirection {
+                    let currentDirection: OSCLayoutOrientation = self.view.bounds.width >= self.view.bounds.height ? .landscape : .portrait
+                    if initialDirection != currentDirection {
+                        self.initialLayoutDirectionChoicePending = true
+                        self.initialLayoutDirection = initialDirection
+                        self.offerLayoutDirectionChoice(from: self.view.bounds, direction: initialDirection,
+                                                        generation: generation, original: true)
+                    } else {
+                        self.installLayoutEditorOnboardingWhenReady()
+                    }
+                    return
+                }
+                guard !context.isCancelled else { return }
                 if directionChanged {
                     if self.editorWidgetLayoutBounds != nil {
                         OnScreenWidgetView.reflowEditorWidgets(in: self.view, from: previousLayoutBounds, to: self.view.bounds)
@@ -951,28 +1037,140 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     // MARK: - Layout direction choice (no additional canvas view)
 
-    private func offerLayoutDirectionChoice(from source: CGRect, direction: OSCLayoutOrientation, generation: Int) {
-        guard generation == layoutDirectionChangeGeneration, !isBeingDismissed else { return }
-        // A picker may still be closing after the size transition.
-        guard view.window != nil else { return }
+    private func installLayoutEditorOnboardingWhenReady() {
+        guard profileSelectorLoadingMode == .selectProfileFromLayoutTool, layoutEditorOnboarding == nil,
+              checkedInitialLayoutDirection, !initialLayoutDirectionChoicePending, layoutDirectionAlert == nil,
+              view.window != nil, !isBeingDismissed else { return }
         guard presentedViewController == nil else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.offerLayoutDirectionChoice(from: source, direction: direction, generation: generation)
+                self?.installLayoutEditorOnboardingWhenReady()
             }
             return
         }
-        let alert = UIAlertController(title: "Keep the original layout orientation?".localized,
-                                      message: "Rearrange and resize widgets to keep the original landscape or portrait layout?".localized,
+        layoutEditorOnboarding = LayoutEditorOnboarding.install(using: self)
+    }
+
+    private func offerLayoutDirectionChoice(from source: CGRect, direction: OSCLayoutOrientation, generation: Int, original: Bool = false) {
+        guard generation == layoutDirectionChangeGeneration, !isBeingDismissed else { return }
+        guard (editorWorkingProfile ?? profilesManager.getSelectedProfile()).name != "Default" else {
+            initialLayoutDirectionChoicePending = false
+            initialLayoutDirection = nil
+            orientationChoicePrimarySnapshot = nil
+            installLayoutEditorOnboardingWhenReady()
+            return
+        }
+        // A picker may still be closing after the size transition.
+        guard view.window != nil, presentedViewController == nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.offerLayoutDirectionChoice(from: source, direction: direction, generation: generation, original: original)
+            }
+            return
+        }
+        let alert = UIAlertController(title: original ? "Keep the original layout orientation?".localized : "Keep the previous layout orientation?".localized,
+                                      message: original ? "Rearrange and resize widgets to keep the original landscape or portrait layout?".localized : "Rearrange and resize widgets to keep the previous landscape or portrait layout?".localized,
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Yes".localized, style: .default) { [weak self] _ in
-            guard let self, self.layoutDirectionChangeGeneration == generation else { return }
-            self.keepWidgetLayoutDirection(from: source, direction: direction)
+        alert.addAction(UIAlertAction(title: original ? "Keep original layout".localized : "Yes".localized, style: .default) { [weak self, weak alert] _ in
+            guard let self, let alert else { return }
+            self.finishLayoutDirectionChoice(alert, source: source, direction: direction, generation: generation, keep: true)
         })
         // The original window-based resize has already completed. No keeps that result.
-        alert.addAction(UIAlertAction(title: "No".localized, style: .cancel))
+        alert.addAction(UIAlertAction(title: original ? "Use current orientation".localized : "No".localized, style: .cancel) { [weak self, weak alert] _ in
+            guard let self, let alert else { return }
+            self.finishLayoutDirectionChoice(alert, source: source, direction: direction, generation: generation, keep: false)
+        })
+        initialLayoutDirectionChoicePending = true
         layoutDirectionAlert = alert
+        layoutEditorOnboarding?.isHidden = true
         present(alert, animated: true)
     }
+
+    private func finishLayoutDirectionChoice(_ alert: UIAlertController, source: CGRect, direction: OSCLayoutOrientation,
+                                             generation: Int, keep: Bool) {
+        guard layoutDirectionChangeGeneration == generation else { return }
+        initialLayoutDirectionChoicePending = true
+        // Sequence the presentations explicitly. Starting a second presentation
+        // inside UIAlertAction's automatic dismissal can lose that presentation.
+        alert.dismiss(animated: true) { [weak self] in
+            guard let self, self.layoutDirectionChangeGeneration == generation else { return }
+            self.layoutDirectionAlert = nil
+            self.initialLayoutDirection = nil
+            if keep { self.keepWidgetLayoutDirection(from: source, direction: direction) }
+            self.offerIndependentLayoutChoice(generation: generation)
+        }
+    }
+
+    // MARK: - Independent layout creation (editor working copy; persisted on Save)
+
+    private func offerIndependentLayoutChoice(generation: Int) {
+        guard generation == layoutDirectionChangeGeneration, !isBeingDismissed else { return }
+        let direction: OSCLayoutOrientation = view.bounds.width >= view.bounds.height ? .landscape : .portrait
+        guard let working = editorWorkingProfile, OSCProfilesManager.canCreateIndependentLayouts(working),
+              !OSCProfilesManager.hasIndependentLayouts(working), direction != working.layoutOrientation else {
+            NSLog("[IndependentLayout] follow-up skipped: profile=%@, saved=%ld, viewport=%ld, embedded=%d, secondary=%d",
+                  editorWorkingProfile?.name ?? "nil", editorWorkingProfile?.layoutOrientation.rawValue ?? -1,
+                  direction.rawValue, editorWorkingProfile?.embedWithDefaultLayout ?? false,
+                  editorWorkingProfile?.hasSecondaryLayout ?? false)
+            initialLayoutDirectionChoicePending = false
+            installLayoutEditorOnboardingWhenReady()
+            return
+        }
+        initialLayoutDirectionChoicePending = true
+        guard view.window != nil, presentedViewController == nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.offerIndependentLayoutChoice(generation: generation)
+            }
+            return
+        }
+        let title = direction == .portrait ? "Save a separate portrait layout?".localized : "Save a separate landscape layout?".localized
+        let alert = UIAlertController(title: title,
+            message: "The original layout will be preserved. Both layouts will be stored when you save the profile.".localized,
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Yes".localized, style: .default) { [weak self] _ in
+            guard let self, self.layoutDirectionChangeGeneration == generation else { return }
+            let preserved = self.orientationChoicePrimarySnapshot ?? working
+            let independent = working.mutableCopy() as! OSCProfile
+            OSCProfilesManager.storeLayout(preserved, in: independent, orientation: working.layoutOrientation)
+            independent.hasSecondaryLayout = true
+            if self.editorWidgetLayoutBounds != nil {
+                OnScreenWidgetView.commitEditorWidgetGeometryToViewport(in: self.view)
+            }
+            self.editorWidgetLayoutBounds = nil
+            self.editorWidgetLayoutOrientation = direction
+            for widget in OnScreenWidgetView.mapping.values where widget.superview === self.view { widget.editorLayoutBounds = nil }
+            let current = self.profilesManager.captureLayout(self.layoutOSC.oscButtonLayerPool, profile: independent, orientation: direction)
+            OSCProfilesManager.storeLayout(current, in: independent, orientation: direction)
+            self.editorWorkingProfile = independent
+            self.hasSavedSinceLastWidgetReload = false
+            self.finishIndependentLayoutChoice()
+        })
+        alert.addAction(UIAlertAction(title: "No".localized, style: .cancel) { [weak self] _ in
+            guard let self, self.layoutDirectionChangeGeneration == generation else { return }
+            self.finishIndependentLayoutChoice()
+        })
+        layoutDirectionAlert = alert
+        layoutEditorOnboarding?.isHidden = true
+        present(alert, animated: true)
+    }
+
+    private func finishIndependentLayoutChoice() {
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.layoutDirectionAlert = nil
+            self.initialLayoutDirectionChoicePending = false
+            self.initialLayoutDirection = nil
+            self.orientationChoicePrimarySnapshot = nil
+            if let selectedWidget = self.selectedWidget { self.refreshPanelForSelectedWidget(selectedWidget) }
+            else { self.updateCurrentProfileTitle() }
+            self.installLayoutEditorOnboardingWhenReady()
+        }
+        if let alert = layoutDirectionAlert, alert.presentingViewController != nil {
+            alert.dismiss(animated: true, completion: finish)
+        } else {
+            finish()
+        }
+    }
+
+    // MARK: - END Independent layout creation
 
     private func keepWidgetLayoutDirection(from source: CGRect, direction: OSCLayoutOrientation) {
         let target = WidgetCanvasView.canvasFrame(in: view.bounds, orientation: direction)
@@ -1907,9 +2105,23 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
          
         clearSickInput()
         OSCProfilesManager.setLayoutViewBounds(view.bounds)
+        let viewportDirection: OSCLayoutOrientation = view.bounds.width >= view.bounds.height ? .landscape : .portrait
+        if editorWidgetLayoutBounds != nil,
+           !OSCProfilesManager.hasIndependentLayouts(editorWorkingProfile ?? profilesManager.getSelectedProfile()) {
+            // A single layout is authored in the viewport being saved. Bake the
+            // kept arrangement before changing its recorded orientation.
+            OnScreenWidgetView.commitEditorWidgetGeometryToViewport(in: view)
+            editorWidgetLayoutBounds = nil
+        }
         let success = profilesManager.updateSelectedProfile(layoutOSC.oscButtonLayerPool,
-                                                            layoutOrientation: editorWidgetLayoutOrientation ?? (view.bounds.width >= view.bounds.height ? .landscape : .portrait))
+                                                            layoutOrientation: viewportDirection,
+                                                            workingProfile: editorWorkingProfile)
         hasSavedSinceLastWidgetReload = success
+        if success {
+            editorWidgetLayoutOrientation = viewportDirection
+            editorWorkingProfile = profilesManager.getSelectedProfile().mutableCopy() as? OSCProfile
+            if selectedWidget == nil { updateCurrentProfileTitle() }
+        }
         guard sender != nil else { return }
         presentLayoutSaveConfirmation(success: success,
                                       embedWithDefaultLayout: profilesManager.getSelectedProfile().embedWithDefaultLayout)
@@ -1922,14 +2134,16 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         let alert = UIAlertController(title: success ? LocalizationHelper.localizedString(forKey: "Profile updated successfully") : "", message: message, preferredStyle: .alert)
         if success {
             let embeddingTitle = embedWithDefaultLayout ? "Cancel embedding".localized : "Embed with default layout".localized
-            alert.addAction(UIAlertAction(title: embeddingTitle, style: .default) { [weak self, weak alert] _ in
+            let embeddingAction = UIAlertAction(title: embeddingTitle, style: .default) { [weak self, weak alert] _ in
                 guard let self, let alert else { return }
                 // UIAlertAction dismisses its alert. Rebuild after dismissal with
                 // the pending choice; persist only when the user confirms.
                 alert.dismiss(animated: false) { [weak self] in
-                    self?.presentLayoutSaveConfirmation(success: success, embedWithDefaultLayout: !embedWithDefaultLayout)
+                    guard let self else { return }
+                    self.presentLayoutSaveConfirmation(success: success, embedWithDefaultLayout: !embedWithDefaultLayout)
                 }
-            })
+            }
+            alert.addAction(embeddingAction)
         }
         alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default) { [weak self] _ in
             guard let self else { return }
@@ -1937,6 +2151,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 let profile = self.profilesManager.getSelectedProfile()
                 if profile.embedWithDefaultLayout != embedWithDefaultLayout {
                     profile.embedWithDefaultLayout = embedWithDefaultLayout
+                    self.editorWorkingProfile?.embedWithDefaultLayout = embedWithDefaultLayout
                     self.profilesManager.replaceSelectedProfile(with: profile, overwriteDefault: false)
                 }
             }
@@ -2103,7 +2318,27 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
     }
 
-    private func setupWidgetPanel() {        
+    private func updateCurrentProfileTitle() {
+        let selected = profilesManager.getSelectedProfile()
+        let profile = editorWorkingProfile.flatMap { $0.name == selected.name ? $0 : nil } ?? selected
+        let orientation: String
+        if OSCProfilesManager.hasIndependentLayouts(profile) {
+            orientation = "Separate landscape & portrait".localized
+        } else {
+            switch profile.layoutOrientation {
+            case .landscape: orientation = "Landscape".localized
+            case .portrait: orientation = "Portrait".localized
+            case .unspecified: orientation = "Not recorded".localized
+            @unknown default: orientation = "Not recorded".localized
+            }
+        }
+        currentProfileLabel.text = LocalizationHelper.localizedString(forKey: "Profile: %@, Orientation: %@",
+                                                                      profile.name.localizedProfileName, orientation)
+        currentProfileLabel.adjustsFontSizeToFitWidth = true
+        currentProfileLabel.minimumScaleFactor = 0.6
+    }
+
+    private func setupWidgetPanel() {
         widgetPanelStack.isHidden = profileSelectorLoadingMode != .selectProfileFromLayoutTool
         tipTitleLabel.textAlignment = .left
         tipTitleLabel.contentMode = .top
@@ -2128,7 +2363,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         widgetPanelStack.clipsToBounds = true
         widgetPanelStack.backgroundColor = widgetPanelBackgroundColor
 
-        currentProfileLabel.text = LocalizationHelper.localizedString(forKey: "Profile: %@", profilesManager.getSelectedProfile().name.localizedProfileName)
+        updateCurrentProfileTitle()
         currentProfileLabel.layer.cornerRadius = isIPhone() ? 9 : 12
         currentProfileLabel.clipsToBounds = true
         currentProfileLabel.textAlignment = .center
@@ -3195,6 +3430,9 @@ extension LayoutOnScreenControlsViewController: LayoutEditorOnboardingGeometryPr
     }
 
     func layoutEditorOnboardingFrames(for target: LayoutEditorOnboardingTarget, in coordinateView: UIView) -> [CGRect] {
+        // Direction selection owns interaction while a newly loaded profile is
+        // being adapted; the guide's refresh restores its spotlight afterwards.
+        guard layoutDirectionAlert == nil, !initialLayoutDirectionChoicePending else { return [] }
         if target == .placeCreatedWidget || target == .storeCreatedWidget, let widget = onboardingCreatedWidget {
             let origin = target == .placeCreatedWidget ? onboardingPlacementOrigin : onboardingStorageOrigin
             let original = onboardingWidgetRect(center: origin, size: widget.frame.size)

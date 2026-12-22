@@ -17,7 +17,8 @@ import ObjectiveC.runtime
 @objc final class WidgetCanvasView: UIButton {
     @objc var layoutOrientation: OSCLayoutOrientation = .landscape
     @objc var portraitAspectRatioOverride: CGFloat = 0
-    private var isTransitioning = false
+    fileprivate var foldedDefaultLayout: OnScreenWidgetView.FoldedDefaultLayoutState?
+    fileprivate private(set) var isTransitioning = false
 
     @objc(canvasFrameInBounds:orientation:)
     static func canvasFrame(in bounds: CGRect, orientation: OSCLayoutOrientation) -> CGRect {
@@ -46,10 +47,13 @@ import ObjectiveC.runtime
     func updateLayout(in hostBounds: CGRect) {
         guard !isTransitioning else { return }
         let target = targetFrame(in: hostBounds)
+        isTransitioning = true
         if bounds.size != target.size {
             OnScreenWidgetView.transitionWidgets(in: self, to: target.size, coordinator: nil)
         }
         frame = target
+        isTransitioning = false
+        foldedDefaultLayout?.update()
     }
 
     @objc(transitionToHostSize:coordinator:)
@@ -64,10 +68,28 @@ import ObjectiveC.runtime
             self.isTransitioning = false
             if context.isCancelled { self.frame = oldFrame }
             if let host = self.superview { self.updateLayout(in: host.bounds) }
+            // The widget transition has its own completion that clears sizing
+            // overrides. Run after all coordinator completions and scene updates.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let host = self.superview else { return }
+                self.updateLayout(in: host.bounds)
+            }
         })
         if !registered {
             isTransitioning = false
             frame = target
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let host = self.superview else { return }
+                self.updateLayout(in: host.bounds)
+            }
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if foldedDefaultLayout != nil, let window {
+            PublicUtils.ensureHingeStatusObservation(in: window)
+            foldedDefaultLayout?.update()
         }
     }
 
@@ -529,6 +551,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     @objc public var componentSizeFactor: CGFloat = 2.88 {
         didSet {
+            if oldValue != componentSizeFactor { displacementStickPadState.relativeThumbSize = nil }
             guard sizeReferenceViewportBounds.width > 0 else { return }
             updateComponentSize()
         }
@@ -540,8 +563,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
             self.setupStickWheelLayers()
         }
         if self.isDisplacementBasedStickPad {
-            let componentDiameter = getDiameter(lengthFactor: componentSizeFactor)
-            denormalizedComponentSizeFactor = componentDiameter / baselineDiameter
+            if let relativeSize = relativeJoystickThumbSize {
+                denormalizedComponentSizeFactor = relativeSize
+            } else {
+                let componentDiameter = getDiameter(lengthFactor: componentSizeFactor)
+                denormalizedComponentSizeFactor = componentDiameter / baselineDiameter
+            }
             self.showStickIndicator()
             self.updateStickIndicator()
         }
@@ -723,6 +750,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 gamingWidgetStyle = kind.defaultStyle
             }
             guard oldValue != gamingWidgetStyle else { return }
+            displacementStickPadState.relativeThumbSize = nil
             gamingWidget.detach()
             gamingWidget = GamingWidget(style: gamingWidgetStyle)
             if isDisplacementBasedStickPad {
@@ -979,7 +1007,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         self.appWindow = UIApplication.shared.windows.first!
         self.quickDoubleTapDetected = false
         self.touchTapTimeInterval = 100
-        self.touchTapTimeStamp = 100
+        self.touchTapTimeStamp = 0
         self.buttonDownVisualEffectStandardWidth = 0
         self.mousePointerMoved = false
         self.twoTouchesDetected = false
@@ -995,6 +1023,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         self.activePointerIds = []
         self.oscProfile = profile
         visibilityHelperIncludesDescendants = ["=edit", "=functions", "=widgetKeyboard", "=numpad"].contains(buttonLabel)
+        visibilityHelperExcludesClosedFoldDescendants = ["=gamepad", "=virtualGamepad", "=kbm"].contains(buttonLabel)
         self.inertialScroller = InertialScroller()
         dWheelWalkModeThreshold = stickMaxOffset*0.2
         // self.motionHandler = MotionHandler.shared(profile: profile)
@@ -1262,6 +1291,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     private static var visibilityHelperTimer: Timer?
     private var visibilityHelperIncludesDescendants = false
+    // Keep the bundled folder identity when runtime embedding renames its label.
+    private var visibilityHelperExcludesClosedFoldDescendants = false
     private var visibilityHelperMaterial: UIVisualEffectView?
     private var visibilityHelperVibrancy: UIVisualEffectView?
     private static let visibilityHelperTintOpacityScale: CGFloat = 0.000
@@ -1285,9 +1316,29 @@ protocol MagnifierOnboardingProbe: AnyObject {
         oscProfile.name == "Default" && functionalWidgetDelegate is StreamFrameViewController
     }
 
+    private var visibilityHelperExcludedInClosedFold: Bool {
+        if let folder = Self.mapping[parentSequence], folder.isFolder,
+           folder.widgetLabel == "=navigation" || folder.widgetLabel == "=mousepad" {
+            return true
+        }
+        var parent = parentSequence
+        var visited: Set<Int16> = []
+        while parent != -1 {
+            guard visited.insert(parent).inserted, let folder = Self.mapping[parent] else { return true }
+            if folder.isFolder && folder.visibilityHelperExcludesClosedFoldDescendants { return true }
+            parent = folder.parentSequence
+        }
+        return false
+    }
+
     private var visibilityHelperEligible: Bool {
-        guard !Self.editMode, visibilityHelperIsStreamingDefault,
-              window != nil, superview != nil else { return false }
+        guard !Self.editMode, window != nil, superview != nil else { return false }
+        if functionalWidgetDelegate is StreamFrameViewController,
+           let canvas = foldedDefaultHostCanvas, canvas.foldedDefaultLayout?.isActive == true {
+            if PublicUtils.hingeStatus == .closed, visibilityHelperExcludedInClosedFold { return false }
+            if widgetType == .button { return true }
+        }
+        guard visibilityHelperIsStreamingDefault else { return false }
         // Only descendants of these folders opt in; all other widgets keep their
         // authored rendering. Check the whole chain before accepting the hierarchy.
         var parent = parentSequence
@@ -1303,7 +1354,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     // Loading and mode changes refresh once; only the editor polls mutable hierarchies.
     @objc static func refreshVisibilityMaterials() {
-        for widget in mapping.values { widget.visibilityHelperUpdate() }
+        for widget in mapping.values {
+            widget.refreshFolderLabelInsets()
+            widget.visibilityHelperUpdate()
+        }
     }
 
     private static func visibilityHelperStartIfNeeded() {
@@ -1424,6 +1478,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Pose/orientation changes can switch the fixed-folder exception even
+        // when the key keeps the same size. Rebuild only when that policy changes.
+        refreshFolderLabelInsets()
         visibilityHelperUpdateGeometry()
     }
 
@@ -1595,6 +1652,39 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
 
+    /// Commit the visible result of Keep Original/Previous to an independent
+    /// layout. Change its normalization reference without stretching it again.
+    static func commitEditorWidgetGeometryToViewport(in view: UIView) {
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+        UIView.performWithoutAnimation {
+            for widget in mapping.values where widget.superview === view && widget.editorLayoutBounds != nil {
+                let size = widget.profileSize
+                let center = widget.center
+                let storedCenter = widget.storedCenter
+                let relativeThumbSize = widget.relativeJoystickThumbSize
+                let componentDiameter = widget.denormalizedComponentSizeFactor * widget.baselineDiameter
+                let preservesComponentDiameter = widget.isStickWheel || widget.isDisplacementBasedStickPad
+                    || (widget.isDirectionPad && widget.gamingWidgetStyle.supportsDirectionPadSizing)
+
+                widget.editorLayoutBounds = nil
+                widget.viewportSizeOverride = nil
+                widget.viewportTransitionID = UUID()
+                let reference = widget.sizeReferenceLength
+                guard reference > 0 else { continue }
+                widget.widthFactor = size.width / reference * 10000
+                widget.heightFactor = size.height / reference * 10000
+                if let relativeThumbSize {
+                    if relativeThumbSize <= 10 { widget.componentSizeFactor = relativeThumbSize }
+                } else if preservesComponentDiameter {
+                    widget.componentSizeFactor = componentDiameter / reference * 10000
+                }
+                widget.updateViewportGeometry(to: view.bounds.size, center: center, storedCenter: storedCenter,
+                                              duration: 0, curve: .linear)
+                widget.viewportSizeOverride = nil
+            }
+        }
+    }
+
     var sizeReferenceLength: CGFloat {
         let size = sizeReferenceViewportBounds.size
         if sizeReference == WidgetSizeReference.longSide.rawValue { return max(size.width, size.height) }
@@ -1611,6 +1701,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc(transitionWidgetsInView:toSize:coordinator:)
     static func transitionWidgets(in view: UIView, to size: CGSize,
                                   coordinator: UIViewControllerTransitionCoordinator?) {
+        (view as? WidgetCanvasView)?.foldedDefaultLayout?.prepareForViewportTransition()
         let oldSize = view.bounds.size
         guard oldSize.width > 0, oldSize.height > 0, size.width > 0, size.height > 0 else { return }
         let widgets = mapping.values.filter { $0.superview === view }
@@ -1848,12 +1939,39 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
 
+    private var appliedFixedFolderLabelInsets = false
+    private var appliedClosedPortraitDynamicLabelInsets = false
+
+    private var usesClosedPortraitDynamicLabelInsets: Bool {
+        (shape == "square" || shape == "round") && PublicUtils.isIPhone && PublicUtils.isFoldableRAMCached &&
+            PublicUtils.hingeStatus == .closed && window?.windowScene?.interfaceOrientation.isPortrait == true
+    }
+
+    private var usesFixedFolderLabelInsets: Bool {
+        // Closed portrait square/round keys also opt out of the fixed-folder
+        // exception, using min(fixed inset, short side or diameter / 5).
+        if usesClosedPortraitDynamicLabelInsets { return false }
+        guard let folder = Self.mapping[parentSequence], folder.isFolder else { return false }
+        return folder.widgetLabel == "=widgetKeyboard" || folder.widgetLabel == "=numpad"
+    }
+
+    private func refreshFolderLabelInsets() {
+        guard superview != nil, sizeReferenceViewportBounds.width > 0,
+              appliedFixedFolderLabelInsets != usesFixedFolderLabelInsets ||
+                appliedClosedPortraitDynamicLabelInsets != usesClosedPortraitDynamicLabelInsets else { return }
+        changeAndActivateContraints()
+    }
+
     private func changeAndActivateContraints(){
         NSLayoutConstraint.deactivate(sizingConstraints)
         sizingConstraints.removeAll()
+        // Use the size being applied, not bounds from the previous layout pass.
+        var labelInsetLimit = CGFloat.greatestFiniteMagnitude
+        appliedClosedPortraitDynamicLabelInsets = usesClosedPortraitDynamicLabelInsets
 
         if self.shape == "round"{ // we'll make custom osc buttons round & smaller
             let diameter = getDiameter(lengthFactor: self.widthFactor)
+            if appliedClosedPortraitDynamicLabelInsets { labelInsetLimit = max(0, diameter) / 3.5 }
             sizingConstraints.append(contentsOf: [
                 self.widthAnchor.constraint(equalToConstant: diameter),
                 self.heightAnchor.constraint(equalToConstant: diameter),])
@@ -1866,6 +1984,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
         if self.shape == "square" {
             let widgetSize = getRecSize(widthFactor: self.widthFactor, heightFactor: self.heightFactor)
+            labelInsetLimit = max(0, min(widgetSize.width, widgetSize.height)) / 5
             autoDockOriginalBoundsSize = widgetSize
             sizingConstraints.append(contentsOf: [
                 self.widthAnchor.constraint(equalToConstant: widgetSize.width),
@@ -1875,6 +1994,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
         if self.shape == "largeSquare" { // override all shape strings
             let widgetSize = getLargeRecSize(widthFactor: self.widthFactor, heightFactor: self.heightFactor)
+            labelInsetLimit = max(0, min(widgetSize.width, widgetSize.height)) / 5
             sizingConstraints.append(contentsOf: [
                 self.widthAnchor.constraint(equalToConstant:widgetSize.width),
                 self.heightAnchor.constraint(equalToConstant:widgetSize.height),])
@@ -1883,16 +2003,20 @@ protocol MagnifierOnboardingProbe: AnyObject {
             self.denormalizedHeightFactor = widgetSize.height/baselineHeightLargeSquare;
         }
         
+        appliedFixedFolderLabelInsets = usesFixedFolderLabelInsets
+        if appliedFixedFolderLabelInsets { labelInsetLimit = .greatestFiniteMagnitude }
+        let horizontalInset = min(self.shape == "round" ? 13 : 10, labelInsetLimit)
+        let verticalInset = min(8, labelInsetLimit)
         sizingConstraints.append(contentsOf: self.shape == "round" ? [
-            labelStackView.leadingAnchor.constraint(equalTo: self.leadingAnchor, constant: 13), // set up label size contrain within UIView
-            labelStackView.trailingAnchor.constraint(equalTo: self.trailingAnchor, constant: -13),
+            labelStackView.leadingAnchor.constraint(equalTo: self.leadingAnchor, constant: horizontalInset), // set up label size contrain within UIView
+            labelStackView.trailingAnchor.constraint(equalTo: self.trailingAnchor, constant: -horizontalInset),
             labelStackView.centerXAnchor.constraint(equalTo: centerXAnchor),
             labelStackView.centerYAnchor.constraint(equalTo: centerYAnchor),]
             : [
-            labelStackView.leadingAnchor.constraint(equalTo: self.leadingAnchor, constant: 10), // set up label size contrain within UIView
-            labelStackView.trailingAnchor.constraint(equalTo: self.trailingAnchor, constant: -10),
-            labelStackView.topAnchor.constraint(greaterThanOrEqualTo: self.topAnchor, constant: 8), // set up label size contrain within UIView
-            labelStackView.bottomAnchor.constraint(lessThanOrEqualTo: self.bottomAnchor, constant: -8),
+            labelStackView.leadingAnchor.constraint(equalTo: self.leadingAnchor, constant: horizontalInset), // set up label size contrain within UIView
+            labelStackView.trailingAnchor.constraint(equalTo: self.trailingAnchor, constant: -horizontalInset),
+            labelStackView.topAnchor.constraint(greaterThanOrEqualTo: self.topAnchor, constant: verticalInset), // set up label size contrain within UIView
+            labelStackView.bottomAnchor.constraint(lessThanOrEqualTo: self.bottomAnchor, constant: -verticalInset),
             labelStackView.centerXAnchor.constraint(equalTo: centerXAnchor),
             labelStackView.centerYAnchor.constraint(equalTo: centerYAnchor),])
         
@@ -1978,6 +2102,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     @objc func setupAtrributedText(){
+        refreshFolderLabelInsets()
         setupLabelFonts()
         
         var text = self.widgetLabel.contains("#") ? "\(self.widgetLabel.split(separator: "#").first ?? "")" : LocalizationHelper.localizedString(forKey: self.widgetLabel)
@@ -2234,6 +2359,53 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc static var trackPointEnabled: Bool = false
     private var trackPointMapping: [UITouch:CAShapeLayer] = [:]
     private var trackPointPool:Set<CAShapeLayer> = Set()
+
+    // MARK: - Touchpoint tracking (independent of gesture handling)
+
+    private func clearTouchTrackpoints() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for point in trackPointPool { point.isHidden = true }
+        trackPointMapping.removeAll()
+        CATransaction.commit()
+    }
+
+    private func synchronizeTouchTrackpoints(_ touches: Set<UITouch>, with event: UIEvent?, ending: Bool) {
+        guard hasTrackPoint, Self.trackPointEnabled else {
+            clearTouchTrackpoints()
+            return
+        }
+        // Native gestures can take over after the first finger. Reconcile the
+        // complete event, including stationary fingers, rather than a business counter.
+        let candidates = event?.allTouches != nil
+            ? UITouchUtil.touches(in: self, from: event)
+            : Set(trackPointMapping.keys).union(touches)
+        let active = candidates.filter { touch in
+            touch.phase != .ended && touch.phase != .cancelled && !(ending && touches.contains(touch))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for touch in Array(trackPointMapping.keys) where !active.contains(touch) {
+            trackPointMapping.removeValue(forKey: touch)?.isHidden = true
+        }
+        for touch in active {
+            let point: CAShapeLayer
+            if let existing = trackPointMapping[touch] {
+                point = existing
+            } else {
+                point = trackPointPool.first { !trackPointMapping.values.contains($0) }
+                    ?? GraphicUtils.makeTouchTrackpoint(in: self)
+                trackPointPool.insert(point)
+                trackPointMapping[touch] = point
+            }
+            point.position = touch.location(in: self)
+            point.isHidden = false
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: - END Touchpoint tracking
+
     /// stickWheel
     private func
     setupStickWheelLayers(){
@@ -2680,30 +2852,55 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
     
-    // MARK: - Virtual keyboard key feedback helper
+    // MARK: - Virtual keyboard and numpad key feedback helper
 
     private var virtualKeyboardFeedbackBubble: UIView?
     private var virtualKeyboardFeedbackOriginalZ: CGFloat?
 
+    private func removeVirtualKeyboardKeyFeedback() {
+        virtualKeyboardFeedbackBubble?.removeFromSuperview()
+        virtualKeyboardFeedbackBubble = nil
+        if let originalZ = virtualKeyboardFeedbackOriginalZ {
+            layer.zPosition = originalZ
+            virtualKeyboardFeedbackOriginalZ = nil
+        }
+    }
+
+    // Called by StreamView only after the complete hierarchy has been loaded.
+    @objc static func refreshLoadedWidgetBubbleFeedbackEligibility() {
+        for widget in mapping.values { widget.refreshBubbleFeedbackEligibility() }
+    }
+
+    private func refreshBubbleFeedbackEligibility() {
+        guard widgetType == .button, !isFolder, buttonMode != .tapToToggle,
+              pressCmdString != "SPACE", pressCmdString != "BACKSPACE" else {
+            hasBubbleFeedback = false
+            removeVirtualKeyboardKeyFeedback()
+            return
+        }
+        let parents = Self.getParentFolders(of: self)
+        let inNumpad = parents.contains { $0.isFolder && $0.widgetLabel == "=numpad" }
+        let excludedNumpadKey = inNumpad &&
+            ["ADD", "ENTER", "NUMPAD0", "NUMPADADDMAC", "ENTERMAC", "NUMPAD0MAC"].contains(pressCmdString)
+        hasBubbleFeedback = !excludedNumpadKey && (inNumpad || parents.contains {
+            $0.isFolder && $0.widgetLabel == "=widgetKeyboard"
+        })
+        if !hasBubbleFeedback { removeVirtualKeyboardKeyFeedback() }
+    }
+
+    private var hasBubbleFeedback = false
+
     private func updateVirtualKeyboardKeyFeedback(pressed: Bool) {
-        guard !Self.editMode, Self.buttonVisualFeedbackEnabled, widgetType == .button, !isFolder,
-              buttonMode != .tapToToggle else {return}
+        guard hasBubbleFeedback, !Self.editMode, Self.buttonVisualFeedbackEnabled else { return }
         if !pressed {
+            guard let bubble = virtualKeyboardFeedbackBubble else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + (0.072)) {
-                self.virtualKeyboardFeedbackBubble?.removeFromSuperview()
-                self.virtualKeyboardFeedbackBubble = nil
-                if let originalZ = self.virtualKeyboardFeedbackOriginalZ {
-                    self.layer.zPosition = originalZ
-                    self.virtualKeyboardFeedbackOriginalZ = nil
-                }
+                guard self.virtualKeyboardFeedbackBubble === bubble else { return }
+                self.removeVirtualKeyboardKeyFeedback()
             }
             return
         }
-        guard Self.getParentFolders(of: self).contains(where: {
-                  $0.isFolder && $0.widgetLabel == "=widgetKeyboard"
-              }), let superview = superview, bounds.width > 0, bounds.height > 0,
-              pressCmdString != "SPACE",
-              pressCmdString != "BACKSPACE",
+        guard let superview = superview, bounds.width > 0, bounds.height > 0,
               virtualKeyboardFeedbackBubble == nil else { return }
 
 #if !os(tvOS)
@@ -2749,7 +2946,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
         var frame = CGRect(x: bounds.midX - bubbleSize.width / 2, y: bounds.minY - bubbleSize.height - 6,
                            width: bubbleSize.width, height: bubbleSize.height)
         if let window = window {
-            let visible = convert(window.bounds.inset(by: window.safeAreaInsets), from: window)
+            var insets = window.safeAreaInsets
+#if !os(tvOS)
+            if PublicUtils.isIPhone, PublicUtils.isFoldableRAMCached,
+               PublicUtils.hingeStatus == .closed, window.windowScene?.interfaceOrientation.isPortrait == true {
+                insets.right = 0
+            }
+#endif
+            let visible = convert(window.bounds.inset(by: insets), from: window)
             frame.size.width = min(frame.width, visible.width)
             frame.size.height = min(frame.height, visible.height)
             frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
@@ -2783,35 +2987,50 @@ protocol MagnifierOnboardingProbe: AnyObject {
         foreground.contentView.addSubview(previewLabel)
         bubble.addSubview(material)
 
-        virtualKeyboardFeedbackOriginalZ = layer.zPosition
-        // Raise only rendering; keep the existing sibling order for touch delivery.
-        layer.zPosition = max(layer.zPosition, superview.layer.sublayers?.map(\.zPosition).max() ?? 0) + 1
-        addSubview(bubble)
+        if let carrier = superview as? FoldedKeyboardCanvas, let canvas = carrier.hostCanvas {
+            // A key's zPosition cannot cross sibling scaling carriers. Present
+            // feedback above them all without moving or raising any real button.
+            // Convert the full basis, retaining the cluster's scale and rotation.
+            let origin = convert(CGPoint.zero, to: canvas)
+            let xAxis = convert(CGPoint(x: 1, y: 0), to: canvas)
+            let yAxis = convert(CGPoint(x: 0, y: 1), to: canvas)
+            bubble.transform = CGAffineTransform(a: xAxis.x - origin.x, b: xAxis.y - origin.y,
+                                                c: yAxis.x - origin.x, d: yAxis.y - origin.y,
+                                                tx: 0, ty: 0)
+            bubble.center = convert(CGPoint(x: frame.midX, y: frame.midY), to: canvas)
+            bubble.layer.zPosition = (canvas.layer.sublayers?.map(\.zPosition).max() ?? 0) + 1
+            canvas.addSubview(bubble)
+        } else {
+            virtualKeyboardFeedbackOriginalZ = layer.zPosition
+            // Raise only rendering; keep the existing sibling order for touch delivery.
+            layer.zPosition = max(layer.zPosition, superview.layer.sublayers?.map(\.zPosition).max() ?? 0) + 1
+            addSubview(bubble)
+        }
         virtualKeyboardFeedbackBubble = bubble
     }
 
-    // MARK: - END Virtual keyboard key feedback helper
+    // MARK: - END Virtual keyboard and numpad key feedback helper
 
     private func buttonDownVisualEffect(){
         logicallyDown = true
-        updateVirtualKeyboardKeyFeedback(pressed: true)
         if OnScreenWidgetView.buttonVisualFeedbackEnabled {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if widgetType == WidgetTypeEnum.button {buttonDownVisualEffectLayer.isHidden = false}
             CATransaction.commit()
         }
+        updateVirtualKeyboardKeyFeedback(pressed: true)
     }
     
     private func buttonUpVisualEffect(){
         logicallyDown = false
-        updateVirtualKeyboardKeyFeedback(pressed: false)
         if OnScreenWidgetView.buttonVisualFeedbackEnabled {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if !OnScreenWidgetView.isTweakingHighlight {buttonDownVisualEffectLayer.isHidden = true}
             CATransaction.commit()
         }
+        updateVirtualKeyboardKeyFeedback(pressed: false)
     }
     
     private func handleButtonUp(leaveNonSkillButtonAlone:Bool = false, event: UIEvent? = nil) {
@@ -3377,6 +3596,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         self.touchpadDoubleTapMovement = TouchpadDoubleTapMovement()
         self.scrollEventSent = false
         self.tickFlag = 0
+        defer { synchronizeTouchTrackpoints(touches, with: event, ending: false) }
         // super.touchesBegan(touches, with: event)
         
         if !Self.editMode || nativeMousepadGestureActive {
@@ -3401,17 +3621,18 @@ protocol MagnifierOnboardingProbe: AnyObject {
             let previousTapTime = touchTapTimeStamp
             touchTapTimeInterval = currentTime - touchTapTimeStamp
             touchTapTimeStamp = currentTime
-            quickDoubleTapDetected = touchTapTimeInterval < QUICK_TAP_TIME_INTERVAL
+            let hasPreviousTap = previousTapTime.isFinite && previousTapTime > 0 && touchTapTimeInterval > 0
+            quickDoubleTapDetected = hasPreviousTap && touchTapTimeInterval < QUICK_TAP_TIME_INTERVAL
             if touchPadString == "MOUSEPAD", mousepadOnboardingSession() != nil {
-                onboardingPreviousTapInterval = previousTapTime.isFinite && previousTapTime > 0
+                onboardingPreviousTapInterval = hasPreviousTap
                     ? touchTapTimeInterval : nil
             }
             if quickDoubleTapDetected, handleQuickDoubleTapAction() {
                 quickDoubleTapDetected = false
                 return
             }
-            if quickDoubleTapDetected, self.isFolder, self.buttonMode == .slideAndHold {
-                self.temporarilyMovable = true
+            if self.isFolder, self.buttonMode == .slideAndHold {
+                self.temporarilyMovable = quickDoubleTapDetected
             }
             
             if OnScreenWidgetView.editMode {
@@ -3574,28 +3795,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
             NotificationCenter.default.post(name: Notification.Name("OnScreenWidgetViewSelected"),object: self) // inform layout tool controller to fetch button size factors. self will be passed as the object of the notification
         }
         
-        if self.hasTrackPoint, OnScreenWidgetView.trackPointEnabled {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let trackPointGap = activeTouchesCount - trackPointPool.count
-            if trackPointGap > 0 {
-                for _ in 0..<trackPointGap {
-                    trackPointPool.insert(GraphicUtils.makeTouchTrackpoint(in: self))
-                }
-            }
-            var trackPointPoolIterator = trackPointPool.makeIterator()
-            for touch in touches {
-                guard var trackPoint = trackPointPoolIterator.next() else {continue}
-                while trackPointMapping.values.contains(trackPoint) {
-                    guard let newTrackPoint = trackPointPoolIterator.next() else {break}
-                    trackPoint = newTrackPoint
-                }
-                trackPointMapping[touch] = trackPoint
-                trackPoint.isHidden = false
-                trackPoint.position = touch.location(in: self)
-            }
-            CATransaction.commit()
-        }
+
     }
     
     private final class TouchpadDoubleTapMovement {
@@ -3766,6 +3966,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     private func forEachWidget(_ action: (OnScreenWidgetView) -> Void) {
+        if let canvas = foldedDefaultHostCanvas, canvas.foldedDefaultLayout?.isActive == true {
+            for widget in Self.mapping.values where widget.isDescendant(of: canvas) { action(widget) }
+            return
+        }
         for subview in self.superview?.subviews ?? [] {
             if let widget = subview as? OnScreenWidgetView {
                 action(widget)
@@ -3834,6 +4038,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        defer { synchronizeTouchTrackpoints(touches, with: event, ending: false) }
         // super.touchesMoved(touches, with: event)
         if widgetType == .touchPad, !Self.editMode || nativeMousepadGestureActive {
             switch touchPadString {
@@ -3876,16 +4081,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
             if !usesStyledDirectionPad { self.gamingWidget.detachAnchor() }
         }
         
-        if self.hasTrackPoint, OnScreenWidgetView.trackPointEnabled {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            for touch in touches {
-                if let trackPoint = trackPointMapping[touch] {
-                    trackPoint.position = touch.location(in: self)
-                }
-            }
-            CATransaction.commit()
-        }
+
     }
     
     func isAdjacentPoints(_ currentPoint: CGPoint, from originalPoint: CGPoint, tolerance: CGFloat) -> Bool {
@@ -4445,10 +4641,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
 
     private func temporaryDisableFolderButtonAnimation(){
-        OnScreenWidgetView.enableFolderAnimation = false
-        DispatchQueue.global(qos: .default).asyncAfter(deadline: .now() + 0.17) {
-            OnScreenWidgetView.enableFolderAnimation = true
-        }
+        OnScreenWidgetView.disableFolderAnimation(for: 0.17)
     }
     
     private func clearRightStickTouchPadFlag(delay:TimeInterval = 0){
@@ -4476,6 +4669,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        defer { synchronizeTouchTrackpoints(touches, with: event, ending: true) }
         if widgetType == .touchPad, !Self.editMode || nativeMousepadGestureActive {
             switch touchPadString {
             case "MAGNIFIER":
@@ -4495,6 +4689,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        defer { synchronizeTouchTrackpoints(touches, with: event, ending: true) }
         self.touchBegan = false
         // super.touchesEnded(touches, with: event)
                 
@@ -4706,17 +4901,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
             }
         }
         
-        if self.hasTrackPoint, OnScreenWidgetView.trackPointEnabled {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            for touch in touches {
-                if let trackPoint = trackPointMapping[touch] {
-                    trackPointMapping.removeValue(forKey: touch)
-                    trackPoint.isHidden = true
-                }
-            }
-            CATransaction.commit()
-        }
+
         
         // clear generic bool flags for streaming mode
         self.temporarilyMovable = false
@@ -5125,8 +5310,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         self.isUserInteractionEnabled = false
         
-        if let deepstButton = OnScreenWidgetView.deepestButton {
-            self.superview?.insertSubview(self, belowSubview: deepstButton)
+        if let deepstButton = OnScreenWidgetView.deepestButton,
+           let anchor = foldedLayoutSiblingAnchor(for: deepstButton) {
+            self.superview?.insertSubview(self, belowSubview: anchor)
         }
         
         guard let hostView = superview,
@@ -5313,10 +5499,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     ? (folder.buttonMode == .slideAndHold ? 0.05 : widget.standardFoldingInterval)
                     : 0
                     UIView.animate(withDuration: duration, animations: {
-                        widget.center = folder.center
+                        widget.center = widget.foldedLayoutFolderPoint(folder, stored: false)
                     },completion: { finished in
                         widget.isUserInteractionEnabled = OnScreenWidgetView.editMode ? !folded : !folder.folded
-                        widget.center = folder.folded ? folder.storedCenter : widget.storedCenter
+                        widget.center = folder.folded ? widget.foldedLayoutFolderPoint(folder, stored: true) : widget.storedCenter
                         widget.isHidden = folder.folded
                         if (widget.widgetType == .touchPad
                             || abs(widget.backgroundAlpha) < 0.1
@@ -5333,7 +5519,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 DispatchQueue.main.async {
                     widget.isUserInteractionEnabled = false
                     widget.capturedTouches.removeAllObjects()
-                    widget.center = folder.storedCenter
+                    widget.center = widget.foldedLayoutFolderPoint(folder, stored: true)
                     widget.isHidden = false
                     widget.setupCmdLabel()
                     if (widget.widgetType == .touchPad
@@ -5349,7 +5535,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     },completion: { finished in
                         widget.capturedTouches.removeAllObjects()
                         widget.isUserInteractionEnabled = !folder.folded
-                        widget.center = folder.folded ? folder.storedCenter : widget.storedCenter
+                        widget.center = folder.folded ? widget.foldedLayoutFolderPoint(folder, stored: true) : widget.storedCenter
                         widget.isHidden = folder.folded
                         if (widget.widgetType == .touchPad
                             || abs(widget.backgroundAlpha) < 0.1
@@ -5360,8 +5546,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                         }
                         if widget.hasNonEditableLabel {widget.setupAtrributedText()}
                         DispatchQueue.main.asyncAfter(deadline: .now()){
-                            if !OnScreenWidgetView.editMode, widget.widgetType == .touchPad, let deepestButton = OnScreenWidgetView.deepestButton {
-                                widget.superview?.insertSubview(widget, belowSubview: deepestButton)
+                            if !OnScreenWidgetView.editMode, widget.widgetType == .touchPad, let deepestButton = OnScreenWidgetView.deepestButton,
+                               let anchor = widget.foldedLayoutSiblingAnchor(for: deepestButton) {
+                                widget.superview?.insertSubview(widget, belowSubview: anchor)
                             }
                         }
                     })
@@ -5384,9 +5571,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
     
+    private static var folderAnimationDisabledUntil: CFTimeInterval = 0
+
     @objc static func disableFolderAnimation(for duration: TimeInterval){
         enableFolderAnimation = false
-        DispatchQueue.global().asyncAfter(deadline: .now() + duration) {
+        folderAnimationDisabledUntil = max(folderAnimationDisabledUntil, CACurrentMediaTime() + duration)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            guard CACurrentMediaTime() >= folderAnimationDisabledUntil else { return }
             enableFolderAnimation = true
         }
     }
@@ -5542,6 +5733,510 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     // MARK: - END Portrait Default folder layout
 
+    // MARK: - Folded iPhone Default layout (runtime only)
+
+    /// Only this entry point installs the observer; custom standalone profiles never opt in.
+    @objc(configureFoldedDefaultLayoutInCanvas:profile:)
+    static func configureFoldedDefaultLayout(in canvas: UIView?, profile: OSCProfile) {
+        guard let canvas = canvas as? WidgetCanvasView else {
+            NSLog("[FoldedDefaultLayout] setup skipped: no WidgetCanvasView")
+            return
+        }
+        NSLog("[FoldedDefaultLayout] setup: edit=\(editMode), phone=\(PublicUtils.isIPhone), foldableRAM=\(PublicUtils.isFoldableRAMCached), default=\(profile.name == "Default"), embedded=\(profile.embedWithDefaultLayout), mapped=\(mapping.count), hasWindow=\(canvas.window != nil)")
+        canvas.foldedDefaultLayout?.removeKeyboardCanvas()
+        canvas.foldedDefaultLayout = nil
+        guard !editMode, PublicUtils.isIPhone, PublicUtils.isFoldableRAMCached,
+              profile.name == "Default" || profile.embedWithDefaultLayout,
+              mapping.values.contains(where: { $0.superview === canvas && $0.oscProfile.name == "Default" }) else {
+            NSLog("[FoldedDefaultLayout] setup rejected by eligibility/default-widget guard")
+            return
+        }
+        if let window = canvas.window { PublicUtils.ensureHingeStatusObservation(in: window) }
+        NSLog("[FoldedDefaultLayout] installed; hinge=%ld, canvas=%@", PublicUtils.hingeStatus.rawValue, String(describing: canvas.bounds.size))
+        canvas.foldedDefaultLayout = FoldedDefaultLayoutState(canvas: canvas)
+        canvas.foldedDefaultLayout?.update()
+    }
+
+    @MainActor fileprivate final class FoldedDefaultLayoutState {
+        private weak var canvas: WidgetCanvasView?
+        private struct Original {
+            let widget: OnScreenWidgetView
+            let position: CGPoint
+            let width: CGFloat
+            let height: CGFloat
+        }
+        private struct FolderSnapshot {
+            let states: [(folder: OnScreenWidgetView, folded: Bool)]
+            let exclusiveSequence: Int16
+            let coexistSequences: Set<Int16>
+        }
+        private var folderSnapshot: FolderSnapshot?
+        private let originals: [Original]
+        private var observers: [NSObjectProtocol] = []
+        private var keyboardCanvases: [FoldedKeyboardCanvas] = []
+        private var previousActive: Bool?
+        private var previousFolderModeActive = false
+        private var modified: Set<Int16> = []
+        private var previousSize = CGSize.zero
+        private var previousViewport = CGRect.null
+        private var updating = false
+
+        var isActive: Bool {
+            !OnScreenWidgetView.editMode && PublicUtils.isIPhone && PublicUtils.isFoldableRAMCached &&
+                (PublicUtils.hingeStatus == .partiallyOpen || PublicUtils.hingeStatus == .closed) &&
+                canvas?.window?.windowScene?.interfaceOrientation.isPortrait == true
+        }
+
+        private var usesHalfFoldFolderState: Bool {
+            isActive && PublicUtils.hingeStatus == .partiallyOpen
+        }
+
+        init(canvas: WidgetCanvasView) {
+            self.canvas = canvas
+            let size = canvas.bounds.size
+            originals = canvas.subviews.compactMap { $0 as? OnScreenWidgetView }.map {
+                Original(widget: $0, position: CGPoint(x: $0.storedCenter.x / max(1, size.width),
+                                                       y: $0.storedCenter.y / max(1, size.height)),
+                         width: $0.widthFactor, height: $0.heightFactor)
+            }
+            for name in [PublicUtils.hingeStatusDidChangeNotification, PublicUtils.windowGeometryDidChangeNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                    guard let self, let canvas = self.canvas else { return }
+                    let matches = notification.object as? UIWindow === canvas.window
+                    NSLog("[FoldedDefaultLayout] notification=\(notification.name.rawValue), windowMatches=\(matches), hinge=\(PublicUtils.hingeStatus), orientation=\(String(describing: canvas.window?.windowScene?.interfaceOrientation.rawValue))")
+                    guard matches else { return }
+                    self.update()
+                })
+            }
+        }
+
+        deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+
+        private var visibleViewport: CGRect {
+            guard let canvas, let host = canvas.superview else { return .null }
+            // This layout measures horizontal spacing from the window edges.
+            // A side safe-area inset (84 pt in the folded portrait window) must
+            // not shrink the cluster's available width. Keep vertical protection
+            // for the home indicator without changing the widget canvas itself.
+            let safeArea = host.safeAreaInsets
+            let insets = UIEdgeInsets(top: safeArea.top, left: 0, bottom: safeArea.bottom, right: 0)
+            return canvas.bounds.intersection(host.convert(host.bounds.inset(by: insets), to: canvas))
+        }
+
+        func update() {
+            guard !updating, let canvas, !canvas.isTransitioning,
+                  canvas.bounds.width > 0, canvas.bounds.height > 0,
+                  !OnScreenWidgetView.editMode,
+                  originals.allSatisfy({ $0.widget.viewportSizeOverride == nil && !$0.widget.isUpdatingViewportGeometry }),
+                  originals.allSatisfy({ original in
+                      OnScreenWidgetView.mapping[original.widget.sequence] === original.widget &&
+                          (original.widget.superview === canvas || keyboardCanvases.contains { original.widget.superview === $0 })
+                  }),
+                  previousActive != isActive || previousFolderModeActive != usesHalfFoldFolderState ||
+                    previousSize != canvas.bounds.size || previousViewport != visibleViewport else { return }
+            updating = true
+            defer { updating = false }
+            removeKeyboardCanvas()
+            let active = isActive
+            let folderModeActive = usesHalfFoldFolderState
+            let entering = folderModeActive && !previousFolderModeActive
+            let leaving = !folderModeActive && previousFolderModeActive
+            // Capture the latest normal-state choices before entry opens its folders.
+            if entering { captureFolderSnapshot() }
+            NSLog("[FoldedDefaultLayout] update; active=%d, hinge=%ld, widgets=%ld, canvas=%@", active, PublicUtils.hingeStatus.rawValue, originals.count, String(describing: canvas.bounds.size))
+            previousActive = active
+            previousFolderModeActive = folderModeActive
+            previousSize = canvas.bounds.size
+            previousViewport = visibleViewport
+            // Regenerate from authored geometry on every pose/size change, never from
+            // the last transformed frame. Folding/unfolding therefore cannot compound it.
+            for original in originals where modified.contains(original.widget.sequence) {
+                let widget = original.widget
+                let hidden = widget.isHidden
+                preservingDockedFrame(of: widget) {
+                    widget.widthFactor = original.width
+                    widget.heightFactor = original.height
+                    widget.setLocation(position: CGPoint(x: original.position.x * canvas.bounds.width,
+                                                          y: original.position.y * canvas.bounds.height))
+                }
+                widget.isHidden = hidden
+            }
+            let previouslyModified = modified
+            modified.removeAll()
+            if active { arrange(in: canvas) }
+            // Keep folded children at their folder; opening uses the new storedCenter.
+            for original in originals where modified.contains(original.widget.sequence) || previouslyModified.contains(original.widget.sequence) {
+                let widget = original.widget
+                if widget.isHidden, let parent = OnScreenWidgetView.mapping[widget.parentSequence] {
+                    widget.center = widget.foldedLayoutFolderPoint(parent, stored: true)
+                }
+            }
+            if leaving { restoreFolderSnapshot() }
+            if entering { expandEntryFolders() }
+            OnScreenWidgetView.refreshVisibilityMaterials()
+        }
+
+        private func captureFolderSnapshot() {
+            folderSnapshot = FolderSnapshot(
+                states: originals.map(\.widget).filter { $0.isFolder }.map { ($0, $0.folded) },
+                exclusiveSequence: OnScreenWidgetView.unfoldedExclusiveFolderSequence,
+                coexistSequences: OnScreenWidgetView.postExclusiveUnfoldedSequences)
+        }
+
+        private func restoreFolderSnapshot() {
+            guard let snapshot = folderSnapshot else { return }
+            folderSnapshot = nil
+            let states = snapshot.states.filter { OnScreenWidgetView.mapping[$0.folder.sequence] === $0.folder }
+                .sorted { lhs, rhs in
+                    let leftLast = !lhs.folded && lhs.folder.revealMode == .exclusive
+                    let rightLast = !rhs.folded && rhs.folder.revealMode == .exclusive
+                    if leftLast != rightLast { return !leftLast }
+                    let leftDepth = OnScreenWidgetView.getParentFolders(of: lhs.folder).count
+                    let rightDepth = OnScreenWidgetView.getParentFolders(of: rhs.folder).count
+                    return leftDepth == rightDepth ? lhs.folder.sequence < rhs.folder.sequence : leftDepth < rightDepth
+                }
+            // Install every final flag first, so outstanding animation completions
+            // cannot reapply half-fold state while the normal hierarchy is restored.
+            for state in states { state.folder.folded = state.folded }
+            let wasRestoring = OnScreenWidgetView.isRestoringFolderStates
+            OnScreenWidgetView.isRestoringFolderStates = true
+            defer { OnScreenWidgetView.isRestoringFolderStates = wasRestoring }
+            OnScreenWidgetView.unfoldedExclusiveFolderSequence = snapshot.exclusiveSequence
+            OnScreenWidgetView.postExclusiveUnfoldedSequences = snapshot.coexistSequences
+            for state in states {
+                // Public folder behavior restores visibility and interaction too.
+                // Expanded exclusive folders are deliberately replayed last.
+                OnScreenWidgetView.set(folded: state.folded, for: state.folder)
+            }
+        }
+
+        private func expandEntryFolders() {
+            // Apply once per entry, not on every layout pass: the user can still
+            // fold these controls manually after entering the half-fold layout.
+            for label in ["=navigation", "=widgetKeyboard", "=mousepad"] {
+                guard let folder = originals.map(\.widget).first(where: {
+                    $0.oscProfile.name == "Default" && $0.isFolder && $0.widgetLabel == label
+                }) else { continue }
+                OnScreenWidgetView.set(folded: false, for: folder)
+            }
+        }
+
+        func removeKeyboardCanvas() {
+            guard let canvas else { return }
+            // Expand each carrier back into the exact sibling slot it occupied.
+            // Appending children to the canvas would change the pad/button order.
+            for group in keyboardCanvases {
+                guard let index = canvas.subviews.firstIndex(of: group) else { continue }
+                group.transform = .identity
+                for (offset, widget) in group.subviews.enumerated() {
+                    canvas.insertSubview(widget, at: index + offset)
+                }
+                group.removeFromSuperview()
+            }
+            keyboardCanvases.removeAll()
+        }
+
+        func prepareForViewportTransition() {
+            removeKeyboardCanvas()
+            previousSize = .zero
+        }
+
+        private func preservingDockedFrame(of widget: OnScreenWidgetView, during changes: () -> Void) {
+            let dockedFrame = widget.autoDockIsDocked ? widget.frame : nil
+            let cornerRadius = widget.layer.cornerRadius
+            changes()
+            if let dockedFrame {
+                // Change the undocked size/position without pulling a docked
+                // menu out of its edge sliver. Restoration uses the new cache.
+                widget.frame = dockedFrame
+                widget.layer.cornerRadius = cornerRadius
+                widget.autoDockDockedCenter = widget.center
+            }
+        }
+
+        private func arrangeClosedPortraitWidgetsMenu(in canvas: WidgetCanvasView,
+                                                       widgets: [OnScreenWidgetView]) {
+            guard isActive, PublicUtils.hingeStatus == .closed, let host = canvas.superview,
+                  let root = widgets.first(where: { $0.isFolder && $0.widgetLabel == "=widgets" }),
+                  let navigation = widgets.first(where: { $0.isFolder && $0.widgetLabel == "=navigation" }),
+                  let space = widgets.first(where: {
+                      $0.parentSequence == navigation.sequence &&
+                          $0.pressCmdString.trimmingCharacters(in: CharacterSet(charactersIn: "+")) == "SPACE" &&
+                          $0.storedCenter.x > canvas.bounds.midX && $0.storedCenter.y > canvas.bounds.midY
+                  }), root.sizeReferenceLength > 0 else { return }
+            let landscapeBounds = CGRect(x: 0, y: 0, width: max(host.bounds.width, host.bounds.height),
+                                          height: min(host.bounds.width, host.bounds.height))
+            let landscapeSize = WidgetCanvasView.canvasFrame(in: landscapeBounds, orientation: canvas.layoutOrientation).size
+            guard landscapeSize.width > 0, landscapeSize.height > 0 else { return }
+            // Evaluate the authored factors against the closed landscape canvas,
+            // including legacy factors, then express that size in this viewport.
+            let savedOverride = root.viewportSizeOverride
+            root.viewportSizeOverride = landscapeSize
+            let menuSize: CGSize
+            switch root.shape {
+            case "round":
+                let diameter = root.getDiameter(lengthFactor: root.widthFactor)
+                menuSize = CGSize(width: diameter, height: diameter)
+            case "largeSquare":
+                menuSize = root.getLargeRecSize(widthFactor: root.widthFactor, heightFactor: root.heightFactor)
+            default:
+                menuSize = root.getRecSize(widthFactor: root.widthFactor, heightFactor: root.heightFactor)
+            }
+            root.viewportSizeOverride = savedOverride
+            modified.insert(root.sequence)
+            preservingDockedFrame(of: root) {
+                root.widthFactor = menuSize.width / root.sizeReferenceLength * 10000
+                root.heightFactor = menuSize.height / root.sizeReferenceLength * 10000
+            }
+            let gap: CGFloat = -4
+            let spaceTop = space.storedCenter.y - space.profileSize.height / 2
+            let rootBottom = root.storedCenter.y + root.profileSize.height / 2
+            let deltaY = min(0, spaceTop - gap - rootBottom)
+            // Original normalized centers define membership, independent of
+            // hidden/docked frames and without recursively moving descendants.
+            for original in originals where original.widget === root ||
+                (original.widget.oscProfile.name == "Default" &&
+                 original.widget.parentSequence == root.sequence && original.position.x > 0.5) {
+                let widget = original.widget
+                modified.insert(widget.sequence)
+                preservingDockedFrame(of: widget) {
+                    widget.setLocation(position: CGPoint(x: widget.storedCenter.x, y: widget.storedCenter.y + deltaY))
+                }
+            }
+        }
+
+        private func arrange(in canvas: WidgetCanvasView) {
+            let widgets = originals.map(\.widget).filter { $0.oscProfile.name == "Default" }
+            arrangeClosedPortraitWidgetsMenu(in: canvas, widgets: widgets)
+            func folder(_ name: String) -> OnScreenWidgetView? {
+                widgets.first { $0.isFolder && $0.widgetLabel == name }
+            }
+            func children(_ folder: OnScreenWidgetView) -> [OnScreenWidgetView] {
+                widgets.filter { $0.parentSequence == folder.sequence }
+            }
+            func rect(_ widget: OnScreenWidgetView) -> CGRect {
+                CGRect(x: widget.storedCenter.x - widget.profileSize.width / 2,
+                       y: widget.storedCenter.y - widget.profileSize.height / 2,
+                       width: widget.profileSize.width, height: widget.profileSize.height)
+            }
+            func command(_ widget: OnScreenWidgetView) -> String {
+                widget.pressCmdString.trimmingCharacters(in: CharacterSet(charactersIn: "+"))
+            }
+            // Keep the main mousepad's authored bottom edge; extend its top to
+            // the physical window midpoint (the hinge), in canvas coordinates.
+            if let mousepad = folder("=mousepad"), let window = canvas.window,
+               let pad = children(mousepad).first(where: {
+                   $0.widgetType == .touchPad && $0.touchPadString == "MOUSEPAD"
+               }), pad.sizeReferenceLength > 0 {
+                let bottom = rect(pad).maxY
+                let hingeY = canvas.convert(CGPoint(x: window.bounds.midX, y: window.bounds.midY), from: window).y
+                let height = bottom - hingeY
+                if height > 0 {
+                    modified.insert(pad.sequence)
+                    pad.heightFactor = height / pad.sizeReferenceLength * 10000
+                    pad.setLocation(position: CGPoint(x: pad.storedCenter.x,
+                                                      y: bottom - pad.profileSize.height / 2))
+                }
+            }
+            // Translate the complete function-key cluster without changing its spacing.
+            if let functions = folder("=functions") {
+                let buttons = children(functions)
+                let keys = (1...12).compactMap { number in buttons.first { command($0) == "F\(number)" } }
+                if keys.count == 12, let first = keys.first {
+                    let deltaX = rect(functions).minX - rect(first).minX
+                    for key in keys {
+                        modified.insert(key.sequence)
+                        key.setLocation(position: CGPoint(x: key.storedCenter.x + deltaX, y: key.storedCenter.y))
+                    }
+                }
+            }
+            // Rebuild Edit as an exact 4 x 3 grid, independent of small persisted
+            // offsets. Preserve the authored PrScr/ScrLk gap in both directions.
+            if let edit = folder("=edit") {
+                let buttons = children(edit).filter { $0.widgetType == .button }
+                let firstRowCommands = ["PRSCR", "SCRLCK", "PAUSE", "INSERT"]
+                let firstRow = firstRowCommands.compactMap { name in buttons.first { command($0) == name } }
+                let labels = ["=find", "=del", "=selectAll", "=copy", "=redo", "=undo", "=cut", "=paste"]
+                let remaining = labels.compactMap { label in buttons.first { $0.widgetLabel == label } }
+                if firstRow.count == 4, remaining.count == 8 {
+                    let ordered = firstRow + remaining
+                    let printScreen = firstRow[0]
+                    let scrollLock = firstRow[1]
+                    let gap = max(0, rect(scrollLock).minX - rect(printScreen).maxX)
+                    let cellWidth = ordered.map { $0.profileSize.width }.max() ?? 0
+                    let cellHeight = ordered.map { $0.profileSize.height }.max() ?? 0
+                    let pitchX = cellWidth + gap
+                    let pitchY = cellHeight + gap
+                    // Keep PrScr/ScrLk in place and append Pause/Ins to their right.
+                    let left = rect(printScreen).minX
+                    let top = rect(printScreen).minY
+                    for (index, key) in ordered.enumerated() {
+                        modified.insert(key.sequence)
+                        key.setLocation(position: CGPoint(x: left + cellWidth / 2 + CGFloat(index % 4) * pitchX,
+                                                          y: top + cellHeight / 2 + CGFloat(index / 4) * pitchY))
+                    }
+                }
+            }
+            var numpadGroup: [OnScreenWidgetView] = []
+            if let numpad = folder("=numpad") {
+                let group = children(numpad)
+                if let minus = group.first(where: { $0.pressCmdString == "SUBTRACT" || $0.pressCmdString == "NUMPADSUBTRACTMAC" }),
+                   let home = widgets.filter({ $0.pressCmdString == "HOME" && $0.storedCenter.x > numpad.storedCenter.x })
+                    .min(by: { abs($0.storedCenter.x - numpad.storedCenter.x) < abs($1.storedCenter.x - numpad.storedCenter.x) }) {
+                    let bounds = group.reduce(CGRect.null) { $0.union(rect($1)) }
+                    let gap = max(6, rect(home).minX - rect(numpad).maxX)
+                    let offset = CGPoint(x: rect(numpad).minX - gap - bounds.maxX,
+                                         y: rect(numpad).minY - rect(minus).minY)
+                    for widget in group {
+                        modified.insert(widget.sequence)
+                        widget.setLocation(position: CGPoint(x: widget.storedCenter.x + offset.x,
+                                                              y: widget.storedCenter.y + offset.y))
+                    }
+                    numpadGroup = group
+                }
+            }
+            guard let keyboard = folder("=widgetKeyboard"), let mousepad = folder("=mousepad"),
+                  let decimal = numpadGroup.first(where: { $0.pressCmdString == "DECIMAL" }),
+                  let three = numpadGroup.first(where: { $0.pressCmdString == "NUMPAD3" }) else {
+                NSLog("[FoldedDefaultLayout] cluster skipped: keyboard=%d, mousepad=%d, numpadCommands=%@",
+                      folder("=widgetKeyboard") != nil, folder("=mousepad") != nil,
+                      numpadGroup.map { $0.pressCmdString }.joined(separator: ","))
+                return
+            }
+            let mouseButtons = children(mousepad).filter {
+                $0.widgetType == .button && !$0.isFolder &&
+                    ($0.widgetLabel == "=mouseWheel" || $0.widgetLabel == "=mouseR")
+            }
+            let keys = children(keyboard)
+            guard mouseButtons.count == 2, !keys.isEmpty else {
+                NSLog("[FoldedDefaultLayout] cluster skipped: mouseButtons=%ld, keyboardKeys=%ld", mouseButtons.count, keys.count)
+                return
+            }
+            let group = keys + mouseButtons
+            let members = Set(group.map { ObjectIdentifier($0) })
+            // Resolve the cluster in the final viewport from authored coordinates,
+            // independent of the orientation in which this stream was started.
+            for original in originals where members.contains(ObjectIdentifier(original.widget)) {
+                let widget = original.widget
+                let hidden = widget.isHidden
+                widget.widthFactor = original.width
+                widget.heightFactor = original.height
+                widget.setLocation(position: CGPoint(x: original.position.x * canvas.bounds.width,
+                                                      y: original.position.y * canvas.bounds.height))
+                widget.isHidden = hidden
+            }
+            guard let wheel = mouseButtons.first(where: { $0.widgetLabel == "=mouseWheel" }),
+                  let enter = keys.first(where: { command($0) == "ENTER" }),
+                  let backspace = keys.first(where: { command($0) == "BACKSPACE" }) else {
+                NSLog("[FoldedDefaultLayout] cluster skipped: keyboardCommands=%@", keys.map { command($0) }.joined(separator: ","))
+                return
+            }
+            var runs: [[UIView]] = []
+            var run: [UIView] = []
+            for view in canvas.subviews {
+                if members.contains(ObjectIdentifier(view)) {
+                    run.append(view)
+                } else if !run.isEmpty {
+                    runs.append(run)
+                    run = []
+                }
+            }
+            if !run.isEmpty { runs.append(run) }
+            // Disjoint sibling ranges need separate carriers to preserve intervening
+            // pads/buttons. Every carrier shares the SAME bounds and transform, so
+            // the cluster still scales as one rigid unit, including all spacing.
+            for run in runs {
+                guard let first = run.first, let index = canvas.subviews.firstIndex(of: first) else { continue }
+                let container = FoldedKeyboardCanvas(frame: canvas.bounds)
+                container.hostCanvas = canvas
+                canvas.insertSubview(container, at: index)
+                for widget in run { container.addSubview(widget) }
+                container.layer.anchorPoint = .zero
+                container.layer.position = .zero
+                keyboardCanvases.append(container)
+            }
+            canvas.layoutIfNeeded()
+            // Bounds are now resolved in the actual carrier hierarchy. Use the
+            // requested visible key edges, not hidden pads/spacers in the folders.
+            let sourceBottom = group.reduce(rect(wheel).maxY) { max($0, rect($1).maxY) }
+            let source = CGRect(x: rect(wheel).minX, y: rect(backspace).minY,
+                                width: rect(enter).maxX - rect(wheel).minX,
+                                height: sourceBottom - rect(backspace).minY)
+            let verticalGap = max(0, rect(decimal).minY - rect(three).maxY)
+            let horizontalGap = rect(decimal).width / 2
+            let viewport = visibleViewport
+            let bottom = min(source.maxY, viewport.maxY)
+            let top = max(viewport.minY, rect(decimal).maxY + verticalGap)
+            let available = CGRect(x: viewport.minX + horizontalGap, y: top,
+                                   width: viewport.width - horizontalGap * 2, height: bottom - top)
+            guard source.width > 0, source.height > 0, available.width > 0, available.height > 0 else {
+                NSLog("[FoldedDefaultLayout] cluster skipped: invalid source=\(source), available=\(available), canvas=\(canvas.bounds), safeArea=\(String(describing: canvas.superview?.safeAreaInsets))")
+                removeKeyboardCanvas()
+                return
+            }
+            let scale = min(available.width / source.width, available.height / source.height)
+            guard scale.isFinite, scale > 0 else {
+                removeKeyboardCanvas()
+                return
+            }
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                tx: available.midX - source.midX * scale,
+                ty: available.maxY - source.maxY * scale)
+            for carrier in keyboardCanvases { carrier.transform = transform }
+            NSLog("[FoldedDefaultLayout] cluster anchors: source=\(source), viewport=\(viewport), available=\(available), scale=\(scale)")
+            // Measure after queued folder opens and Auto Layout have settled, so
+            // logs distinguish the calculated transform from the displayed one.
+            DispatchQueue.main.async { [weak self, weak canvas, weak wheel, weak enter, weak backspace] in
+                guard let self, let canvas, let wheel, let enter, let backspace,
+                      canvas.foldedDefaultLayout === self, !self.keyboardCanvases.isEmpty else { return }
+                func displayed(_ widget: OnScreenWidgetView) -> CGRect {
+                    widget.convert(widget.bounds, to: canvas)
+                }
+                NSLog("[FoldedDefaultLayout] cluster displayed: wheel=\(displayed(wheel)), return=\(displayed(enter)), backspace=\(displayed(backspace)), canvas=\(canvas.bounds), frame=\(canvas.frame), safeArea=\(String(describing: canvas.superview?.safeAreaInsets)), carriers=\(self.keyboardCanvases.map { String(describing: $0.transform) })")
+            }
+        }
+    }
+
+    fileprivate final class FoldedKeyboardCanvas: UIView {
+        weak var hostCanvas: WidgetCanvasView?
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let target = super.hitTest(point, with: event)
+            return target === self ? nil : target
+        }
+    }
+
+    @objc(resetFoldedDefaultLayoutInCanvas:)
+    static func resetFoldedDefaultLayout(in canvas: UIView?) {
+        guard let canvas = canvas as? WidgetCanvasView else { return }
+        canvas.foldedDefaultLayout?.removeKeyboardCanvas()
+        canvas.foldedDefaultLayout = nil
+    }
+
+    private var foldedDefaultHostCanvas: WidgetCanvasView? {
+        (superview as? FoldedKeyboardCanvas)?.hostCanvas ?? superview as? WidgetCanvasView
+    }
+
+    /// Folder membership is independent of the rendering canvas. Convert when
+    /// children live in an embedded portrait canvas or a folded keyboard carrier.
+    private func foldedLayoutFolderPoint(_ folder: OnScreenWidgetView, stored: Bool) -> CGPoint {
+        let point = stored ? folder.storedCenter : folder.center
+        guard let parent = superview, parent !== folder.superview else { return point }
+        return parent.convert(point, from: folder.superview)
+    }
+
+    /// Existing pad placement targets a sibling. A grouped button is represented
+    /// by its carrier at precisely its original position in the canvas ordering.
+    private func foldedLayoutSiblingAnchor(for target: UIView) -> UIView? {
+        guard let parent = superview else { return nil }
+        var anchor = target
+        while let ancestor = anchor.superview, ancestor !== parent { anchor = ancestor }
+        if anchor.superview === parent, anchor !== self { return anchor }
+        // A button in another canvas cannot be a sibling layer anchor.
+        return parent.subviews.first { ($0 as? OnScreenWidgetView)?.widgetType == .button && $0 !== self }
+    }
+
+    // MARK: - END Folded iPhone Default layout
+
     // MARK: - Shared profile->folder widget loading
 
     @objc(loadWidgetsFromProfile:intoFolder:configure:)
@@ -5659,6 +6354,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
         for widget in loadedWidgets {
             widget.accessWidgetAttributes()
+            widget.refreshFolderLabelInsets()
         }
 
         if let folder, editMode {
@@ -5845,6 +6541,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     @objc static weak var deepestButton: OnScreenWidgetView?{
+        if let canvas = mapping.values.compactMap({ $0.foldedDefaultHostCanvas }).first(where: {
+            $0.foldedDefaultLayout?.isActive == true
+        }) {
+            let ordered = canvas.subviews.flatMap { view -> [UIView] in
+                view is FoldedKeyboardCanvas ? view.subviews : [view]
+            }
+            return ordered.compactMap { $0 as? OnScreenWidgetView }.first { $0.widgetType == .button }
+        }
         var maxIndex: Int = Int.max
         var deepestButton: OnScreenWidgetView?
         for widget in OnScreenWidgetView.mapping.values.filter({ $0.widgetType == .button}){
@@ -5867,6 +6571,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else {
+            removeVirtualKeyboardKeyFeedback()
+            clearTouchTrackpoints()
             resetNativeMousepadGesture()
             return
         }
@@ -5908,6 +6614,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
             for trackPoint in trackPointPool {
                 trackPoint.removeFromSuperlayer()
             }
+            trackPointMapping.removeAll()
+            trackPointPool.removeAll()
             gamingWidget.detach()
             anchorBall.removeFromSuperlayer()
             l3r3Indicator.removeFromSuperlayer()
@@ -6017,6 +6725,8 @@ deinit {
 
 private final class DisplacementStickPadState {
     var stickInputScale: CGFloat = 35
+    var relativeThumbSize: CGFloat?
+    var relativeThumbReferenceLength: CGFloat?
     let stickAnchorColor: CGColor = UIColor.white.withAlphaComponent(0.75).cgColor
     let stickThumbColor: CGColor = UIColor(white: 1, alpha: 0.75).cgColor
     let stickThumbMaxOffset: CGFloat = 18
@@ -6054,6 +6764,51 @@ extension OnScreenWidgetView {
 
     private var stickThumbMaxOffset: CGFloat {
         displacementStickPadState.stickThumbMaxOffset
+    }
+
+    private var legacyJoystickScreenReferenceLength: CGFloat? {
+        let screen = PublicUtils.currentScreen
+        let size = screen.fixedCoordinateSpace.bounds.size
+        let longSide = max(size.width, size.height)
+        guard longSide.isFinite, longSide > 0 else { return nil }
+        guard PublicUtils.isIPhone, PublicUtils.isFoldableRAMCached else { return longSide }
+
+        let model = PublicUtils.hardwareModelName
+        let key = "JoystickInnerScreenLongSidePoints.\(model)"
+        // Duo's main screen is its cover. Only sample the local scene's inner
+        // screen after it has actually moved there; hinge updates arrive earlier.
+        if screen !== UIScreen.main,
+           PublicUtils.hingeStatus == .fullyOpen || PublicUtils.hingeStatus == .partiallyOpen {
+            if UserDefaults.standard.double(forKey: key) != Double(longSide) {
+                UserDefaults.standard.set(Double(longSide), forKey: key)
+            }
+            return longSide
+        }
+        let recorded = UserDefaults.standard.double(forKey: key)
+        if recorded.isFinite, recorded > 0 { return CGFloat(recorded) }
+        // A closed cold launch has no connected inner UIScreen. The Duo inner
+        // display is 2007 x 2853 at 3x: 669 x 951 points. Prefer live/cache data.
+        // https://lakr233.github.io/vphone-cli/research/Guest/Evidence/duo-sim-baseline/appkit.html
+        if model == "iPhone19,4" { return 951 }
+        return nil
+    }
+
+    /// Broken-ring/dark thumbs already draw relative to the outer ring. Resolve
+    /// old viewport-normalized component values once, rather than rescaling that
+    /// dimensionless ratio whenever the widget canvas changes size.
+    var relativeJoystickThumbSize: CGFloat? {
+        guard isDisplacementBasedStickPad, gamingWidgetStyle == .brokenRing || gamingWidgetStyle == .dark else { return nil }
+        if componentSizeFactor <= 10 { return componentSizeFactor }
+        guard window != nil, let referenceLength = legacyJoystickScreenReferenceLength else { return nil }
+        if let size = displacementStickPadState.relativeThumbSize,
+           displacementStickPadState.relativeThumbReferenceLength == referenceLength { return size }
+        let diameter = nearestEven(componentSizeFactor / 10000 * referenceLength)
+        // Long-side editor units use a fixed 60 pt baseline, independent of a
+        // short-side sizeReference, canvas aspect ratio, or current window size.
+        let size = diameter / 60
+        displacementStickPadState.relativeThumbSize = size
+        displacementStickPadState.relativeThumbReferenceLength = referenceLength
+        return size
     }
 
     @objc public func setupL3R3Indicator() {
@@ -6134,24 +6889,34 @@ extension OnScreenWidgetView {
         let scale = sensitivityFactorX * (stickThumbMaxOffset / stickInputScale)
         gamingWidget.overallSize = touchPointAnchored ? GamingWidget.floatingOverallSize
             : GamingWidget.defaultOverallSize / scale
-        gamingWidget.thumbSize = componentSizeFactor > 10 ? denormalizedComponentSizeFactor : componentSizeFactor
+        if let relativeSize = relativeJoystickThumbSize {
+            denormalizedComponentSizeFactor = relativeSize
+            gamingWidget.thumbSize = relativeSize
+        } else {
+            gamingWidget.thumbSize = componentSizeFactor > 10 ? denormalizedComponentSizeFactor : componentSizeFactor
+        }
         gamingWidget.referenceSize = baselineDiameter
         gamingWidget.opacity = originalBackgroundAlpha
         gamingWidget.isFloating = touchPointAnchored
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let location = OnScreenWidgetView.editMode ? center
+        let location = OnScreenWidgetView.editMode || isUpdatingViewportGeometry ? center
             : CGPoint(x: touchBeganLocation.x, y: touchBeganLocation.y - stickIndicatorOffset)
         gamingWidget.show(in: layer, at: touchPointAnchored ? location : center,
-                                active: touchBegan && !OnScreenWidgetView.editMode)
+                                active: touchBegan && !OnScreenWidgetView.editMode && !isUpdatingViewportGeometry)
     }
 
     @objc public func updateStickIndicator() {
         if isDirectionPad { if usesStyledDirectionPad { showDirectionPadStyle() }; return }
         guard isDisplacementBasedStickPad else { return }
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        if isUpdatingViewportGeometry {
+            // Geometry rebuilds must not reapply the old viewport's deflection.
+            gamingWidget.update(anchor: center, thumb: center, active: false)
+            return
+        }
         if OnScreenWidgetView.editMode {
             let anchor = touchPointAnchored ? CGPoint(x: center.x, y: center.y - stickIndicatorOffset) : center
-            gamingWidget.update(anchor: anchor, active: false)
+            gamingWidget.update(anchor: anchor, thumb: anchor, active: false)
             return
         }
         if gamingWidget.maximumThumbTravel != nil {

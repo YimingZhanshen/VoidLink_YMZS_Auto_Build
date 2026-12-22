@@ -9,6 +9,7 @@ import UIKit
     // UIKit coordinates and mapping objects are accessed only on the main thread.
     private var pointers: [ObjectIdentifier: NativeTouchPointer] = [:]
     private var normalizationBounds: CGRect?
+    private weak var gestureCoordinateView: UIView?
     private var stoppedUntilReset = false
     private enum MacGestureMode { case magnify, horizontal, vertical }
     private struct MacPairSample {
@@ -94,8 +95,8 @@ import UIKit
         endTouches(touches, with: event, eventType: UInt8(LI_TOUCH_EVENT_CANCEL))
     }
 
-    // Widget contacts belong to that UIView, not StreamView. Keep coordinates in
-    // the stream's space while restricting sampling to the owning input surface.
+    // Widget contacts belong to their input surface. Sample only those contacts;
+    // physical movement is measured in window space, independent of video layout.
     private func inputTouches(with event: UIEvent?) -> Set<UITouch> {
         guard let touchSurface else { return [] }
         return UITouchUtil.touches(in: touchSurface, from: event)
@@ -113,8 +114,9 @@ import UIKit
         }
         guard touches.count == 2, let first = touches.first,
               let second = touches.first(where: { $0 !== first }) else { return nil }
-        let a = first.location(in: view)
-        let b = second.location(in: view)
+        let coordinateView = touchSurface?.window ?? view
+        let a = first.location(in: coordinateView)
+        let b = second.location(in: coordinateView)
         let firstID = ObjectIdentifier(first)
         let separation = CGVector(dx: b.x - a.x, dy: b.y - a.y)
         return MacPairSample(
@@ -286,6 +288,8 @@ import UIKit
         let capturedTouches = touchSurface === streamView ? OnScreenControls.touchesCapturedByOnScreenControls() : nil
         var samples: [ObjectIdentifier: TrackpadTouchSample] = [:]
         let startingGesture = pointers.isEmpty
+        if startingGesture { gestureCoordinateView = touchSurface?.window ?? streamView }
+        let coordinateView = gestureCoordinateView ?? streamView
 
         // Match the sender's five-contact limit when registering new contacts.
         if beginning && bounds.width > 0 && bounds.height > 0 {
@@ -294,13 +298,13 @@ import UIKit
                 guard !isCapturedElsewhere(touch),
                       pointers[key] == nil, pointers.count < 5 else { continue }
                 if normalizationBounds == nil {
-                    // All contacts share a fixed square for this gesture. Its
-                    // center is the first accepted contact, even near view edges.
-                    let center = touch.location(in: streamView)
+                    // Freeze a physical-input coordinate space for this session.
+                    // Video positioning/zoom must not move synthetic contacts.
+                    let center = touch.location(in: coordinateView)
                     let side = (PublicUtils.isIPhone ? 393 : 460) / gestureSensitivity
                     normalizationBounds = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
                 }
-                pointers[key] = NativeTouchPointer(touch: touch, view: streamView)
+                pointers[key] = NativeTouchPointer(touch: touch, view: coordinateView)
             }
         }
 
@@ -314,11 +318,9 @@ import UIKit
             }
             let first = orderedPointers[0].initialPoint
             let second = orderedPointers[1].initialPoint
-            // Preserve the real midpoint's vertical position in the view. Both
-            // coordinate systems increase downward: top is 0, bottom is 1.
-            let midpointY = (first.y + second.y) / 2
-            let normalizedMidpointY = min(max((midpointY - bounds.minY) / bounds.height, 0), 1)
-            let initialY = normalizationBounds.minY + normalizedMidpointY * normalizationBounds.height
+            // Relative gestures always start halfway through their virtual
+            // vertical travel, regardless of where the video or fingers are.
+            let initialY = NativeTrackpadCanvasGeometry.initialY(canvas: normalizationBounds)
             let initialDistance = min(hypot(second.x - first.x, second.y - first.y),
                                       normalizationBounds.width)
             for (index, pointer) in orderedPointers.enumerated() {
@@ -331,7 +333,7 @@ import UIKit
         // A single changed finger still moves both synthetic contacts. Send the
         // pair in the same frame so the host sees the constrained gesture.
         let pairGesture = eventType == UInt8(LI_TOUCH_EVENT_MOVE)
-            ? updateTwoFingerGesture(with: event, in: streamView) : nil
+            ? updateTwoFingerGesture(with: event, in: coordinateView) : nil
         let sampledTouches = pairGesture?.touches ?? touches
 
         // Read UIKit and OSC state before crossing the asynchronous boundary. In
@@ -350,7 +352,7 @@ import UIKit
             if !beginning && pairGesture == nil {
                 // UP/CANCEL keep the last mapped position instead of adding an
                 // unconstrained physical delta at the end of a gesture.
-                pointer.update(touch: touch, in: streamView,
+                pointer.update(touch: touch, in: coordinateView,
                                velocityFactor: ending ? 0 : 0.47)
             }
             let point = pointer.latestRelativePoint
@@ -363,10 +365,13 @@ import UIKit
         }
         sender.enqueue(TrackpadTouchBatch(touches: sampledTouches, samples: samples,
                                          eventType: eventType, allowsInterpolation: pairGesture?.pinch != true))
-        if pointers.isEmpty { normalizationBounds = nil }
+        if pointers.isEmpty {
+            normalizationBounds = nil
+            gestureCoordinateView = nil
+        }
     }
 
-    private func updateTwoFingerGesture(with event: UIEvent?, in view: StreamView) -> (touches: Set<UITouch>, pinch: Bool)? {
+    private func updateTwoFingerGesture(with event: UIEvent?, in view: UIView) -> (touches: Set<UITouch>, pinch: Bool)? {
         guard pointers.count == 2, let normalizationBounds else { return nil }
         let touches = inputTouches(with: event).filter {
             pointers[ObjectIdentifier($0)] != nil &&
@@ -389,6 +394,8 @@ import UIKit
         let pinch = abs(distanceDelta) > hypot(midpointDelta.dx, midpointDelta.dy) + 0.2
         let midpointX = (pointers[ObjectIdentifier(first)]!.latestRelativePoint.x
             + pointers[ObjectIdentifier(second)]!.latestRelativePoint.x) / 2
+        let currentY = ordered.map { pointers[ObjectIdentifier($0)]!.latestRelativePoint.y }
+        let panY = NativeTrackpadCanvasGeometry.verticalDelta(midpointDelta.dy, positions: currentY, canvas: normalizationBounds)
         for (index, touch) in ordered.enumerated() {
             let pointer = pointers[ObjectIdentifier(touch)]!
             pointer.update(touch: touch, in: view, velocityFactor: 0)
@@ -405,7 +412,7 @@ import UIKit
                     : max(point.x + halfDelta, midpointX)
             } else {
                 point.x += midpointDelta.dx
-                point.y += midpointDelta.dy
+                point.y += panY
             }
             pointer.latestRelativePoint = point
         }
@@ -421,6 +428,7 @@ import UIKit
         stoppedUntilReset = false
         pointers.removeAll()
         normalizationBounds = nil
+        gestureCoordinateView = nil
         sender.reset()
     }
 
@@ -432,6 +440,21 @@ import UIKit
             _ = LiSendMacRotateEvent(UInt8(LI_MAC_MAGNIFY_CANCEL), 0)
         }
         sender.reset()
+    }
+}
+
+// MARK: - Native trackpad virtual canvas geometry
+
+private nonisolated enum NativeTrackpadCanvasGeometry {
+    static func initialY(canvas: CGRect) -> CGFloat {
+        canvas.midY
+    }
+
+    static func verticalDelta(_ requested: CGFloat, positions: [CGFloat], canvas: CGRect) -> CGFloat {
+        guard let low = positions.min(), let high = positions.max() else { return 0 }
+        // Clamp the accumulated translation, not only the outgoing sample. This
+        // avoids a dead zone when reversing after reaching either canvas edge.
+        return min(max(requested, canvas.minY - low), canvas.maxY - high)
     }
 }
 

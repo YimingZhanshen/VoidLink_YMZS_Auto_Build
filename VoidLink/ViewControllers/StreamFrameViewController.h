@@ -52,7 +52,10 @@ typedef NS_ENUM(NSInteger, TransientHUDPosition) {
 @property (nonatomic, strong) UIView* virtualGamepadOverlay;
 @property (nonatomic, strong) UIScrollView* scrollView;
 @property (nonatomic, readonly) UIView *widgetCanvasView;
+@property (nonatomic, readonly) UIView *embeddedWidgetCanvasView;
 - (UIView *)widgetCanvasForProfile:(OSCProfile *)profile;
+- (UIView *)embeddedWidgetCanvasForProfile:(OSCProfile *)profile;
+- (void)removeEmbeddedWidgetCanvas;
 
 @property (nonatomic, assign) CGPoint streamViewMagnifierContentOffset;
 @property (nonatomic, assign) CGFloat streamViewMagnifierZoomScale;
@@ -68,7 +71,8 @@ typedef NS_ENUM(NSInteger, TransientHUDPosition) {
 - (void)restartStreamWidgetOnboarding;
 - (void)streamOnboardingWidgetProfileWillReload:(NSString *)profileName embedWithDefaultLayout:(BOOL)embedWithDefaultLayout widgetsReloaded:(BOOL)widgetsReloaded;
 - (void)streamOnboardingWidgetProfileDidReload:(NSString *)profileName embedWithDefaultLayout:(BOOL)embedWithDefaultLayout widgetsReloaded:(BOOL)widgetsReloaded;
-// Zero when this stream has no active orientation lock.
+- (void)refreshStreamOrientationPolicy;
+// Captured at stream start, applied only in disconnected mode.
 @property (nonatomic, readonly) UIInterfaceOrientationMask streamOrientationMask;
 #endif
 
@@ -88,6 +92,7 @@ typedef NS_ENUM(NSInteger, TransientHUDPosition) {
 - (CGPoint)restingStreamViewOffset;
 - (void)updatePortraitStreamOffsetPercent:(CGFloat)percent NS_SWIFT_NAME(updatePortraitStreamOffset(percent:));
 - (CGFloat)portraitStreamOffsetPercent;
+// Relative to the virtual stream origin; excludes the automatic portrait resting position.
 - (CGPoint)persistableMagnifierContentOffset;
 - (void)bringFloatingKeyboardButtonToFront;
 - (void)returnToMainFrame;

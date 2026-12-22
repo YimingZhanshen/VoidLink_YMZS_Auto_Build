@@ -884,6 +884,7 @@ enum OnboardingTerminationUI {
         progress.numberOfLines = isNavigationLesson ? 0 : 1
         arrows.isHidden = hidesMousepadArrows || step == .showingKeyboard || hidesNavigationComponentHUD
         startPracticeButton.isHidden = step != .mousepadIntroduction
+        skipPracticeButton.setTitle((isRightClickLesson || isHeldPadLesson ? "Skip this step" : "Next").localized, for: .normal)
         skipPracticeButton.isHidden = !(step == .toolbox || showsPracticeNext)
         skipPracticeButton.isEnabled = step == .toolbox || showsPracticeNext
         if step == .terminationHelp {
@@ -1051,7 +1052,8 @@ enum OnboardingTerminationUI {
             UIAccessibility.post(notification: .layoutChanged, argument: self.skipPracticeButton)
         }
         practiceSkipReveal = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        let delay: TimeInterval = lesson == .arrows || lesson == .wheel ? 0.5 : 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private var isNavigationComponentLesson: Bool {
@@ -2758,12 +2760,18 @@ final class LayoutEditorOnboarding: UIView, LayoutEditorOnboardingProbe {
             var templates: [String: OSCProfile] = [:]
             for case let data as Data in encoded {
                 guard let profile = try NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSString.self, NSMutableData.self, NSMutableArray.self, OSCProfile.self, OnScreenButtonState.self], from: data) as? OSCProfile else { continue }
+                OSCProfilesManager.prepareBundledTemplateForImport(profile)
                 if names.contains(profile.name) { templates[profile.name] = profile }
             }
-            guard let defaultProfile = templates["Default"], let gamepadProfile = templates["=vGamepad3Real"],
-                  defaultProfile.buttonStatesEncoded.count > 0, gamepadProfile.buttonStatesEncoded.count > 0 else { return false }
+            guard let defaultTemplate = templates["Default"], let gamepadProfile = templates["=vGamepad3Real"],
+                  defaultTemplate.buttonStatesEncoded.count > 0, gamepadProfile.buttonStatesEncoded.count > 0 else { return false }
             let manager = OSCProfilesManager.sharedManager(.zero)
             let current = manager.getAllProfiles().compactMap { $0 as? OSCProfile }
+            let defaultProfile = current.first(where: { $0.name == "Default" }) ?? defaultTemplate
+            if defaultProfile !== defaultTemplate {
+                OSCProfilesManager.applyDefaultTemplateLayout(defaultTemplate, to: defaultProfile)
+            }
+            templates["Default"] = defaultProfile
             let selectedName = current.first(where: { $0.isSelected })?.name ?? "Default"
             let updated = NSMutableArray()
             var replaced: Set<String> = []

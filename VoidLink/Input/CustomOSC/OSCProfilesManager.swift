@@ -16,10 +16,15 @@ class OSCProfilesManager: NSObject {
     private static let profilesDefaultsKey = "OSCProfiles"
     private static let templateProfileNamesKey = "OSCTemplateProfileNames"
 
+    @objc(layoutOrientationForProfile:)
+    static func layoutOrientation(for profile: OSCProfile) -> OSCLayoutOrientation {
+        if profile.name == "Default" || profile.embedWithDefaultLayout { return .landscape }
+        return profile.layoutOrientation
+    }
+
     @objc(shouldUseWidgetCanvasForProfile:)
     static func shouldUseWidgetCanvas(for profile: OSCProfile) -> Bool {
-        if profile.layoutOrientation != .unspecified { return true }
-        if profile.name == "Default" { return true }
+        if layoutOrientation(for: profile) != .unspecified { return true }
         // Read the small import manifest, not the full persisted profile archive.
         return (UserDefaults.standard.stringArray(forKey: templateProfileNamesKey) ?? []).contains(profile.name)
     }
@@ -30,7 +35,8 @@ class OSCProfilesManager: NSObject {
     // private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261128"
     // private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261203"
     // private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261210"
-    private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261215"
+    // private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261215"
+    private static let widgetProfileUpdatedKey = "widgetProfileUpdated-20261220"
 
     private static var sharedInstance: OSCProfilesManager?
     private static var onScreenWidgetViews: NSMutableSet?
@@ -264,6 +270,27 @@ class OSCProfilesManager: NSObject {
         return decodeProfiles(from: encoded).compactMap { $0 as? OSCProfile }.first { $0.name == "Default" }
     }
 
+    // Shared by normal template import and the layout editor guide's refresh.
+    // Pass only a freshly decoded bundled profile, never a user's edited layout.
+    @nonobjc static func prepareBundledTemplateForImport(_ template: OSCProfile) {
+        let viewport = layoutViewBounds.width > 0 && layoutViewBounds.height > 0
+            ? layoutViewBounds : PublicUtils.currentScreen.bounds
+        FoldableDefaultTemplateImportHelper.prepare(template, codingClasses: buttonStateCodingClasses,
+            canvasSize: WidgetCanvasView.canvasFrame(in: viewport, orientation: .landscape).size)
+    }
+
+    /// Update layout fields on the persisted object so every other setting,
+    /// including fields added in the future, retains its existing value.
+    @nonobjc static func applyDefaultTemplateLayout(_ template: OSCProfile, to persisted: OSCProfile) {
+        persisted.name = template.name
+        persisted.layoutOrientation = template.layoutOrientation
+        persisted.embedWithDefaultLayout = template.embedWithDefaultLayout
+        persisted.buttonStatesEncoded = NSMutableArray(array: template.buttonStatesEncoded.map { $0 }, copyItems: true)
+        persisted.unfoldedExclusiveFolderSequence = template.unfoldedExclusiveFolderSequence
+        persisted.postExclusiveUnfoldedSequences = template.postExclusiveUnfoldedSequences
+        // Selection remains under each caller's existing selection handling.
+    }
+
     func importDefaultTemplates(selectedIndex: UInt32? = nil) {
         guard let filePath = Bundle.main.path(forResource: (PublicUtils.isIPhone && !PublicUtils.isFoldableRAMCached) ? "widgetTemplatesIPhone" : "widgetTemplates", ofType: "bin") else {
             return
@@ -274,6 +301,9 @@ class OSCProfilesManager: NSObject {
             let profilePayloadData = try ProfileFileContainer.unpackedData(from: fileData)
             if let profilesEncoded = try NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSMutableData.self, NSMutableArray.self], from: profilePayloadData) as? NSMutableArray {
                 let templates = decodeProfiles(from: profilesEncoded)
+                for case let template as OSCProfile in templates {
+                    Self.prepareBundledTemplateForImport(template)
+                }
                 let templateNames = templates.compactMap { ($0 as? OSCProfile)?.name }
                 // Refresh the import base from persistence rather than a possibly stale cache.
                 let persistedProfiles = getAllProfiles()
@@ -284,12 +314,7 @@ class OSCProfilesManager: NSObject {
                     // Preserve the user's non-layout settings; only these template fields change.
                     guard let merged = persistedProfiles.compactMap({ $0 as? OSCProfile }).first(where: { $0.name == "Default" }),
                           let template = templates[defaultLayoutIndex] as? OSCProfile else { return }
-                    merged.name = template.name
-                    merged.layoutOrientation = template.layoutOrientation
-                    merged.embedWithDefaultLayout = template.embedWithDefaultLayout
-                    merged.buttonStatesEncoded = NSMutableArray(array: template.buttonStatesEncoded.map { $0 }, copyItems: true)
-                    merged.unfoldedExclusiveFolderSequence = template.unfoldedExclusiveFolderSequence
-                    merged.postExclusiveUnfoldedSequences = template.postExclusiveUnfoldedSequences
+                    Self.applyDefaultTemplateLayout(template, to: merged)
                     templates.replaceObject(at: defaultLayoutIndex, with: merged)
                 }
                 importEncodedProfiles(encodedProfiles(from: templates))
@@ -427,19 +452,94 @@ class OSCProfilesManager: NSObject {
     }
 
     func updateSelectedProfile(_ oscButtonLayers: NSMutableSet, layoutOrientation: OSCLayoutOrientation) -> Bool {
-        let buttonStatesEncoded = convertOnScreenControllerAndWidgetsToButtonStates(oscButtonLayers)
+        updateSelectedProfile(oscButtonLayers, layoutOrientation: layoutOrientation, workingProfile: nil)
+    }
+
+    @nonobjc func updateSelectedProfile(_ oscButtonLayers: NSMutableSet, layoutOrientation: OSCLayoutOrientation,
+                                       workingProfile: OSCProfile?) -> Bool {
         if getIndexOfSelectedProfile() == 0 {
             return false
         }
 
         let selectedProfile = getSelectedProfile()
-        selectedProfile.layoutOrientation = layoutOrientation
-        selectedProfile.buttonStatesEncoded = buttonStatesEncoded
-        selectedProfile.unfoldedExclusiveFolderSequence = OnScreenWidgetView.unfoldedExclusiveFolderSequence
-        selectedProfile.postExclusiveUnfoldedSequences = Set(OnScreenWidgetView.postExclusiveUnfoldedSequences.map { NSNumber(value: $0) })
+        let snapshot = captureLayout(oscButtonLayers, profile: selectedProfile, orientation: layoutOrientation)
+        if let workingProfile, workingProfile.name == selectedProfile.name, Self.hasIndependentLayouts(workingProfile) {
+            // Refresh the active cache slot, then persist BOTH cached layouts in
+            // one profile write. The inactive slot may contain unsaved edits too.
+            Self.storeLayout(snapshot, in: workingProfile, orientation: layoutOrientation)
+            selectedProfile.layoutOrientation = workingProfile.layoutOrientation
+            selectedProfile.buttonStatesEncoded = NSMutableArray(array: workingProfile.buttonStatesEncoded.map { $0 }, copyItems: true)
+            selectedProfile.unfoldedExclusiveFolderSequence = workingProfile.unfoldedExclusiveFolderSequence
+            selectedProfile.postExclusiveUnfoldedSequences = workingProfile.postExclusiveUnfoldedSequences
+            selectedProfile.hasSecondaryLayout = true
+            selectedProfile.secondaryButtonStatesEncoded = NSMutableArray(array: workingProfile.secondaryButtonStatesEncoded.map { $0 }, copyItems: true)
+            selectedProfile.secondaryUnfoldedExclusiveFolderSequence = workingProfile.secondaryUnfoldedExclusiveFolderSequence
+            selectedProfile.secondaryPostExclusiveUnfoldedSequences = workingProfile.secondaryPostExclusiveUnfoldedSequences
+        } else {
+            Self.storeLayout(snapshot, in: selectedProfile, orientation: layoutOrientation)
+        }
         replaceSelectedProfile(with: selectedProfile, overwriteDefault: false)
         return true
     }
+
+    // MARK: - Independent portrait and landscape layouts
+
+    @objc(canCreateIndependentLayoutsForProfile:)
+    static func canCreateIndependentLayouts(_ profile: OSCProfile) -> Bool {
+        profile.name != "Default" && profile.layoutOrientation != .unspecified
+    }
+
+    @objc(hasIndependentLayoutsForProfile:)
+    static func hasIndependentLayouts(_ profile: OSCProfile) -> Bool {
+        canCreateIndependentLayouts(profile) && profile.hasSecondaryLayout
+    }
+
+    @objc(usesIndependentStreamingLayoutsForProfile:)
+    static func usesIndependentStreamingLayouts(_ profile: OSCProfile) -> Bool {
+        hasIndependentLayouts(profile)
+    }
+
+    /// Each embedded slot keeps its own authored direction; portrait content
+    /// uses a separate canvas from the landscape Default shell.
+    @objc(embeddingLayoutForProfile:viewportOrientation:)
+    static func embeddingLayout(_ profile: OSCProfile, viewportOrientation: OSCLayoutOrientation) -> OSCProfile {
+        layoutProfile(profile, orientation: viewportOrientation)
+    }
+
+    @objc(profile:layoutForOrientation:)
+    static func layoutProfile(_ profile: OSCProfile, orientation: OSCLayoutOrientation) -> OSCProfile {
+        guard hasIndependentLayouts(profile), orientation != .unspecified, orientation != profile.layoutOrientation else { return profile }
+        let variant = profile.mutableCopy() as! OSCProfile
+        variant.layoutOrientation = orientation
+        variant.buttonStatesEncoded = NSMutableArray(array: profile.secondaryButtonStatesEncoded.map { $0 }, copyItems: true)
+        variant.unfoldedExclusiveFolderSequence = profile.secondaryUnfoldedExclusiveFolderSequence
+        variant.postExclusiveUnfoldedSequences = profile.secondaryPostExclusiveUnfoldedSequences
+        return variant
+    }
+
+    @nonobjc func captureLayout(_ layers: NSMutableSet, profile: OSCProfile, orientation: OSCLayoutOrientation) -> OSCProfile {
+        let snapshot = profile.mutableCopy() as! OSCProfile
+        snapshot.layoutOrientation = orientation
+        snapshot.buttonStatesEncoded = convertOnScreenControllerAndWidgetsToButtonStates(layers)
+        snapshot.unfoldedExclusiveFolderSequence = OnScreenWidgetView.unfoldedExclusiveFolderSequence
+        snapshot.postExclusiveUnfoldedSequences = Set(OnScreenWidgetView.postExclusiveUnfoldedSequences.map { NSNumber(value: $0) })
+        return snapshot
+    }
+
+    @nonobjc static func storeLayout(_ snapshot: OSCProfile, in profile: OSCProfile, orientation: OSCLayoutOrientation) {
+        if hasIndependentLayouts(profile), orientation != profile.layoutOrientation {
+            profile.secondaryButtonStatesEncoded = NSMutableArray(array: snapshot.buttonStatesEncoded.map { $0 }, copyItems: true)
+            profile.secondaryUnfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
+            profile.secondaryPostExclusiveUnfoldedSequences = snapshot.postExclusiveUnfoldedSequences
+        } else {
+            profile.layoutOrientation = orientation
+            profile.buttonStatesEncoded = NSMutableArray(array: snapshot.buttonStatesEncoded.map { $0 }, copyItems: true)
+            profile.unfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
+            profile.postExclusiveUnfoldedSequences = snapshot.postExclusiveUnfoldedSequences
+        }
+    }
+
+    // MARK: - END Independent portrait and landscape layouts
 
     func duplicateSelectedProfile(withName name: String) {
         if profileNameAlreadyExist(name) {
@@ -596,6 +696,13 @@ class OSCProfilesManager: NSObject {
     }
 
     private func normalizeComponentSizeFactor(with widget: OnScreenWidgetView) -> CGFloat {
+        // These skins use a dimensionless thumb/ring ratio. Values <= 10 are
+        // already supported by the loader as editor units; retain that form.
+        if let relativeSize = widget.relativeJoystickThumbSize {
+            // Preserve an oversized legacy value in its original normalized
+            // representation; never re-normalize it using the current canvas.
+            return relativeSize <= 10 ? relativeSize : widget.componentSizeFactor
+        }
         if widget.isStickWheel || widget.isDisplacementBasedStickPad
             || (widget.isDirectionPad && widget.gamingWidgetStyle.supportsDirectionPadSizing) {
             let referenceLen = getReferenceLen(for: widget)
@@ -636,6 +743,160 @@ class OSCProfilesManager: NSObject {
         return OnScreenButtonState(buttonName: "", buttonType: 0, andPosition: .zero)
     }
 }
+
+// MARK: - Bundled template import adjustments (common and foldable iPhone)
+
+/// Records every bundled template as landscape. Default also receives the shared
+/// touchpad correction and the Duo-only translation before merging saved settings.
+private final class FoldableDefaultTemplateImportHelper {
+    private static let touchpadTopGap: CGFloat = 4
+    // Estimated from Apple's USB-C connector diagram: the connector is near the
+    // middle of one folded half, i.e. the right-hand quarter axis when unfolded.
+    // Full landscape display coordinates, measured from the left; tune here.
+    // https://www.apple.com/iphone-duo/specs/
+    static let connectorAxisNormalizedX: CGFloat = 0.75
+
+    static func prepare(_ template: OSCProfile, codingClasses: [AnyClass], canvasSize: CGSize) {
+        template.layoutOrientation = .landscape
+        guard template.name == "Default" else { return }
+        extendTouchpads(template, codingClasses: codingClasses, canvasSize: canvasSize)
+        guard PublicUtils.isIPhone, PublicUtils.isFoldableRAMCached, template.name == "Default" else { return }
+        do {
+            var states: [(data: Data, state: OnScreenButtonState)] = []
+            for entry in template.buttonStatesEncoded {
+                guard let data = entry as? Data,
+                      let state = try NSKeyedUnarchiver.unarchivedObject(ofClasses: codingClasses, from: data) as? OnScreenButtonState else {
+                    throw AdjustmentError.invalidArchive
+                }
+                states.append((data, state))
+            }
+            func folder(_ label: String) -> OnScreenButtonState? {
+                for (_, state) in states {
+                    guard state.widgetType == 1, state.name.contains("FOLDER"), state.alias == label else { continue }
+                    return state
+                }
+                return nil
+            }
+            guard let widgets = folder("=widgets"), let navigation = folder("=navigation") else { return }
+            // The loader treats both coordinates with magnitude < 2.01 as
+            // normalized. Bundled templates use this representation. Do not
+            // guess an authored viewport for legacy absolute-point coordinates.
+            func normalized(_ position: CGPoint) -> Bool {
+                position.x.isFinite && position.y.isFinite && abs(position.x) < 2.01 && abs(position.y) < 2.01
+            }
+            guard normalized(widgets.position) else { throw AdjustmentError.absolutePosition }
+            let deltaX = connectorAxisNormalizedX - widgets.position.x
+            guard deltaX < 0 else { return }
+            let adjusted = NSMutableArray(capacity: states.count)
+            var moved = 0
+            for (data, state) in states {
+                // Select using ORIGINAL centers and direct parents only; moving
+                // one key must not change the region test for subsequent keys.
+                let selected = state === widgets || (state.widgetType == 1 && (
+                    (state.parentSequence == widgets.sequence && state.position.x > 0.5) ||
+                    (state.parentSequence == navigation.sequence && state.position.x > 0.5 && state.position.y > 0.5)))
+                if selected {
+                    guard normalized(state.position) else { throw AdjustmentError.absolutePosition }
+                    // x = savedX * canvasWidth, so translating all selected keys
+                    // by deltaX * canvasWidth is exactly savedX += deltaX.
+                    // y, size reference/factors, sequences and folder state stay intact.
+                    state.position.x += deltaX
+                    adjusted.add(try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true))
+                    moved += 1
+                } else {
+                    adjusted.add(data)
+                }
+            }
+            // Publish only after every selected state was successfully encoded.
+            template.buttonStatesEncoded = adjusted
+            NSLog("[FoldableDefaultTemplateImport] moved=%ld, normalizedDeltaX=%.6f, targetAxis=%.6f", moved, deltaX, connectorAxisNormalizedX)
+        } catch {
+            NSLog("[FoldableDefaultTemplateImport] kept bundled geometry: %@", String(describing: error))
+        }
+    }
+
+    // MARK: - Common touchpad top edges (all devices)
+
+    private static func extendTouchpads(_ template: OSCProfile, codingClasses: [AnyClass], canvasSize: CGSize) {
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+        do {
+            let states: [(data: Data, state: OnScreenButtonState)] = try template.buttonStatesEncoded.map {
+                guard let data = $0 as? Data,
+                      let state = try NSKeyedUnarchiver.unarchivedObject(ofClasses: codingClasses, from: data) as? OnScreenButtonState else {
+                    throw AdjustmentError.invalidArchive
+                }
+                return (data, state)
+            }
+            func folder(_ label: String) -> OnScreenButtonState? {
+                states.first { $0.state.widgetType == 1 && $0.state.name.contains("FOLDER") && $0.state.alias == label }?.state
+            }
+            guard let numpad = folder("=numpad"), normalizedPosition(numpad.position),
+                  let numpadHeight = height(of: numpad, in: canvasSize) else { return }
+            let top = numpad.position.y * canvasSize.height + numpadHeight / 2 + touchpadTopGap
+            var adjusted: Set<Int16> = []
+            for (label, command) in [("=mousepad", "MOUSEPAD"), ("=mouseWheel", "WHEEL")] {
+                guard let parent = folder(label) else { continue }
+                for (_, state) in states where state.widgetType == 1 && state.parentSequence == parent.sequence && state.name == command {
+                    if extendTop(of: state, to: top, in: canvasSize) { adjusted.insert(state.sequence) }
+                }
+            }
+            guard !adjusted.isEmpty else { return }
+            let encoded = NSMutableArray(capacity: states.count)
+            for (data, state) in states {
+                encoded.add(try adjusted.contains(state.sequence)
+                    ? NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true) : data)
+            }
+            template.buttonStatesEncoded = encoded
+        } catch {
+            NSLog("[DefaultTemplateImport] kept bundled touchpad geometry: %@", String(describing: error))
+        }
+    }
+
+    private static func normalizedPosition(_ point: CGPoint) -> Bool {
+        point.x.isFinite && point.y.isFinite && abs(point.x) < 2.01 && abs(point.y) < 2.01
+    }
+
+    private static func referenceLength(for state: OnScreenButtonState, in size: CGSize) -> CGFloat {
+        state.sizeReference == WidgetSizeReference.longSide.rawValue
+            ? max(size.width, size.height) : min(size.width, size.height)
+    }
+
+    private static func nearestEven(_ value: CGFloat) -> CGFloat {
+        let lower = floor(value / 2) * 2
+        return value - lower <= lower + 2 - value ? lower : lower + 2
+    }
+
+    private static func height(of state: OnScreenButtonState, in size: CGSize) -> CGFloat? {
+        let factor = state.widgetShape == "round" ? state.widthFactor : state.heightFactor
+        guard factor.isFinite, factor > 0 else { return nil }
+        let reference = referenceLength(for: state, in: size)
+        if factor > 10 { return nearestEven(factor / 10000 * reference) }
+        // Legacy editor-unit factors use the same shape baselines as the loader.
+        let baseline: CGFloat = state.widgetShape == "round" ? 60 : (state.widgetShape == "largeSquare" ? 150 : 65)
+        let ratio = state.sizeReference == WidgetSizeReference.longSide.rawValue ? 1 : min(size.width, size.height) / max(size.width, size.height)
+        return floor(baseline * ratio * factor / 2) * 2
+    }
+
+    private static func extendTop(of state: OnScreenButtonState, to top: CGFloat, in size: CGSize) -> Bool {
+        guard normalizedPosition(state.position), state.widgetShape != "round",
+              let oldHeight = height(of: state, in: size) else { return false }
+        let centerY = state.position.y * size.height
+        let bottom = centerY + oldHeight / 2
+        guard top < bottom else { return false }
+        let newHeight = nearestEven(bottom - top)
+        guard newHeight > 0, newHeight != oldHeight else { return false }
+        state.position.y = (bottom - newHeight / 2) / size.height
+        state.heightFactor = newHeight / referenceLength(for: state, in: size) * 10000
+        return true
+    }
+
+    private enum AdjustmentError: Error {
+        case invalidArchive
+        case absolutePosition
+    }
+}
+
+// MARK: - END Bundled template import adjustments
 
 private extension NSMutableArray {
     subscript(safe index: Int) -> Any? {

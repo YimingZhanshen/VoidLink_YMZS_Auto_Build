@@ -147,7 +147,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     WidgetCanvasView *_widgetCanvas;
     WidgetCanvasView *_embeddedWidgetCanvas;
     BOOL _independentLayoutSwitchPending;
-    BOOL _independentLayoutReloadScheduled;
     bool previousOnScreenWidgetEnabled;
     CGSize _keyboardSize;
     PlotMetrics _decodeMetrics;
@@ -392,6 +391,14 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #pragma mark - StreamView Onboarding
 
 #if !TARGET_OS_TV
+- (BOOL)streamOnboardingActive {
+    return _streamOnboarding.superview != nil || _preparingWidgetOnboardingRestart;
+}
+
+- (NSMutableArray *)cachedWidgetProfiles {
+    return _layoutOnScreenControlsVC.profileSelectorViewController.profiles;
+}
+
 - (void)restartStreamWidgetOnboarding {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self restartStreamWidgetOnboarding]; });
@@ -403,7 +410,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
     [_streamView saveStreamingGameProfileChanges];
     OSCProfilesManager *manager = [OSCProfilesManager sharedManager:CGRectZero];
-    NSArray *cachedProfiles = _layoutOnScreenControlsVC.profileSelectorViewController.profiles;
+    NSArray *cachedProfiles = self.cachedWidgetProfiles;
     if (cachedProfiles.count == 0) cachedProfiles = manager.currentProfiles;
     NSString *name = _onboardingWidgetProfileName ?: _oscProfile.name;
     BOOL switchToDefault = ![name isEqualToString:@"Default"] && ![name isEqualToString:@"Pencil Pro"];
@@ -1040,23 +1047,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self reloadAirPlayConfig];
     [self mousePresenceChanged];
     
-    // Invalidate the old timer to prevent duplicates
-    if (self->_statsUpdateTimer) {
-        [self->_statsUpdateTimer invalidate];
-        self->_statsUpdateTimer = nil;
-    }
-    // Re-schedule the timer only if the overlay is enabled
-    if (_settings.statsOverlayEnabled) {
-        self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
-                                                                 target:self
-                                                               selector:@selector(updateStatsOverlay)
-                                                               userInfo:nil
-                                                                repeats:YES];
-    } else {
-        // Ensure the overlay is removed when disabled
-        [_overlayView removeFromSuperview];
-    }
-    
+    [self setStatsOverlayTimerEnabled:_settings.statsOverlayEnabled];
+
     // Re-create the ImGui view to properly apply the 'enableGraphs' setting
     if (self.imguiView && self.imguiView.mtkView) {
         [self.imguiView stop];
@@ -1629,35 +1621,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     return _embeddedWidgetCanvas;
 }
 
-// UIKit can resize a viewport without accepting a transition animation. Reconcile
-// against the loaded slot as well as handling ordinary interface rotations.
-- (void)reconcileIndependentWidgetLayout {
-    if (_streamViewportTransitioning || OnScreenWidgetView.editMode || _independentLayoutReloadScheduled ||
-        ![_streamView needsWidgetLayoutReloadForViewportSize:self.view.bounds.size]) return;
-    [_streamView saveStreamingGameProfileChanges];
-    _independentLayoutSwitchPending = YES;
-    _widgetCanvas.hidden = YES;
-    _embeddedWidgetCanvas.hidden = YES;
-    _independentLayoutReloadScheduled = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_streamViewportTransitioning) {
-            self->_independentLayoutReloadScheduled = NO;
-            return;
-        }
-        if ([self->_streamView needsWidgetLayoutReloadForViewportSize:self.view.bounds.size]) {
-            [self reConfigStreamViewRealtimeAndReloadSettings:NO reloadOnscreenWidgets:YES];
-        } else {
-            self->_independentLayoutReloadScheduled = NO;
-            self->_independentLayoutSwitchPending = NO;
-            self->_widgetCanvas.hidden = NO;
-            self->_embeddedWidgetCanvas.hidden = NO;
-        }
-    });
-}
-
 - (UIView *)widgetCanvasForProfile:(OSCProfile *)profile {
     _independentLayoutSwitchPending = NO;
-    _independentLayoutReloadScheduled = NO;
     if (![OSCProfilesManager shouldUseWidgetCanvasForProfile:profile]) {
         [_widgetCanvas removeFromSuperview];
         _widgetCanvas = nil;
@@ -1683,7 +1648,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    [self reconcileIndependentWidgetLayout];
     if (!_independentLayoutSwitchPending) {
         [_widgetCanvas updateLayoutInBounds:self.view.bounds];
         [_embeddedWidgetCanvas updateLayoutInBounds:self.view.bounds];
@@ -1916,6 +1880,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         _tvMicStopped = YES;
         [micHandler clean];
 #endif
+        [self setStatsOverlayTimerEnabled:NO];
         [_streamMan stopStream];
         if (_inactivityTimer != nil) {
             [_inactivityTimer invalidate];
@@ -1966,26 +1931,35 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 #endif
 
-- (void)updateStatsOverlay {
-    if(!_settings.statsOverlayEnabled){
+- (void)setStatsOverlayTimerEnabled:(BOOL)enabled {
+    if (!enabled || !_streamView) {
+        [_statsUpdateTimer invalidate];
+        _statsUpdateTimer = nil;
         [_overlayView removeFromSuperview];
-        // Invalidate the timer when stats overlay is disabled
-        if (_statsUpdateTimer) {
-            [_statsUpdateTimer invalidate];
-            _statsUpdateTimer = nil;
-        }
-        return; // add this for realtime streamview reconfig
-    }
-    
-    // Only add the overlay if it's not already in the view hierarchy
-    if (_overlayView.superview == nil) {
-        [self.view addSubview:_overlayView];
+        return;
     }
 
-    NSString* overlayText = [self->_streamMan getStatsOverlayText:overlayLevel];
-                             
+    // View configuration and connectionStarted can both enable the same timer.
+    if (_statsUpdateTimer.isValid) return;
+
+    _statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                       target:self
+                                                     selector:@selector(updateStatsOverlay:)
+                                                     userInfo:nil
+                                                      repeats:YES];
+}
+
+- (void)updateStatsOverlay:(NSTimer *)timer {
+    if (!_settings.statsOverlayEnabled) {
+        [self setStatsOverlayTimerEnabled:NO];
+        return;
+    }
+
+    NSString *overlayText = [_streamMan getStatsOverlayText:overlayLevel];
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateOverlayText:overlayText];
+        if (timer == self->_statsUpdateTimer) {
+            [self updateOverlayText:overlayText];
+        }
     });
 }
 
@@ -2163,8 +2137,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         [self cleanupPiPController];
     }
     
-    [_statsUpdateTimer invalidate];
-    _statsUpdateTimer = nil;
+    [self setStatsOverlayTimerEnabled:NO];
     
     [self.navigationController popToRootViewControllerAnimated:NO];
     
@@ -2440,13 +2413,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         [self startStreamOnboardingIfNeeded];
 #endif
         
-        if (self->_settings.statsOverlayEnabled) {
-            self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
-                                                                       target:self
-                                                                     selector:@selector(updateStatsOverlay)
-                                                                     userInfo:nil
-                                                                      repeats:YES];
-        }
+        [self setStatsOverlayTimerEnabled:self->_settings.statsOverlayEnabled];
     });
 }
 
@@ -3121,7 +3088,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #endif
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
-    BOOL switchWidgetLayout = _independentLayoutSwitchPending || [_streamView needsWidgetLayoutReloadForViewportSize:size];
+    BOOL switchWidgetLayout = _independentLayoutSwitchPending || [_streamView needsWidgetLayoutReloadForViewportSize:size profile:_oscProfile];
     if (switchWidgetLayout) {
         // Persist the active slot against the OLD viewport before replacing it.
         [_streamView saveStreamingGameProfileChanges];
@@ -3156,7 +3123,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
                 [self.view layoutIfNeeded];
                 [self handleViewResize];
                 // Reconfiguration restores the container's flexible autoresizing mask.
-                if (switchWidgetLayout) self->_independentLayoutReloadScheduled = YES;
                 [self reConfigStreamViewRealtimeAndReloadSettings:YES reloadOnscreenWidgets:switchWidgetLayout];
                 [self updateMagnifierViewportMetrics];
                 self->_streamViewportTransitioning = NO;
